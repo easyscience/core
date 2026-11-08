@@ -23,6 +23,7 @@ of magnitude <= 64 or a name (so ``9**9**9`` and ``a**1000`` are refused rather 
 from __future__ import annotations
 
 import ast
+import keyword
 from collections.abc import Callable
 from collections.abc import Sequence
 
@@ -64,6 +65,7 @@ def gate(expression: str, names: Sequence[str]) -> ast.Expression:
     UnsafeExpression
         If the input is not a string, is empty, too long, malformed, or uses anything outside the whitelist.
     """
+    _check_names(names)
     if not isinstance(expression, str) or not expression.strip():
         raise UnsafeExpression('expression must be a non-empty string')
     if len(expression) > MAX_LENGTH:
@@ -81,6 +83,23 @@ def gate(expression: str, names: Sequence[str]) -> ast.Expression:
             raise UnsafeExpression(f'expression has more than {MAX_NODES} nodes')
         _check(node, allowed_names, id(node) in call_functions)
     return tree
+
+
+def _check_names(names: Sequence[str]) -> None:
+    """Names are dependency-map keys, i.e. user input: plain, unique ASCII identifiers only, never code."""
+    seen = set()
+    for name in names:
+        if (
+            not isinstance(name, str)
+            or not name.isascii()
+            or not name.isidentifier()
+            or keyword.iskeyword(name)
+            or name.startswith('_')
+            or name in _NUMPY_FUNCTIONS
+            or name in seen
+        ):
+            raise UnsafeExpression(f'invalid symbol name {name!r}')
+        seen.add(name)
 
 
 def _check(node: ast.AST, names: set[str], is_call_function: bool) -> None:
@@ -125,9 +144,16 @@ def _small_exponent(node: ast.AST) -> bool:
 
 def compile_ast_values(expression: str, names: Sequence[str]) -> Callable[..., float]:
     """Gate, then compile the gated tree into ``lambda *names: <expression>`` with no builtins and the NumPy function table."""
-    tree = gate(expression, names)
-    source = f"lambda {', '.join(names)}: {ast.unparse(tree.body)}"
-    return eval(compile(ast.parse(source, mode='eval'), '<dependency>', 'eval'), {'__builtins__': {}, **_NUMPY_FUNCTIONS})  # noqa: S307  # gated tree only
+    tree = gate(expression, names)  # also validates the names
+    # Built as a node, not by formatting source text, so that no name can end up as code.
+    function = ast.Lambda(
+        args=ast.arguments(
+            posonlyargs=[], args=[ast.arg(arg=name) for name in names], kwonlyargs=[], kw_defaults=[], defaults=[]
+        ),
+        body=tree.body,
+    )
+    module = ast.fix_missing_locations(ast.Expression(body=function))
+    return eval(compile(module, '<dependency>', 'eval'), {'__builtins__': {}, **_NUMPY_FUNCTIONS})  # noqa: S307  # gated tree only
 
 
 def compile_sympy_values(expression: str, names: Sequence[str]) -> Callable[..., float]:

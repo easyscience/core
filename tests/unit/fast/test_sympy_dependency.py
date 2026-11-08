@@ -70,3 +70,32 @@ def test_compiled_values_equal_asteval(expression, compile_values):
 def test_compile_refuses_unsafe_before_building_anything(compile_values):
     with pytest.raises(UnsafeExpression):
         compile_values("__import__('os').system('echo hi')", NAMES)
+
+
+# Names come from the dependency map keys, which a user or a deserialised file controls (security review finding).
+BAD_NAMES = [
+    'x): __import__("os").system("echo hi") #', 'a, b', 'a b', '', ' a', 'a.b', '1a', 'a-b', "a'", '_a', '__class__',
+    'lambda', 'None', 'sqrt', 'abs', 'a\nb', 'a;b', 'é!',
+]
+
+
+@pytest.mark.parametrize('bad', BAD_NAMES)
+@pytest.mark.parametrize('compile_values', [compile_sympy_values, compile_ast_values])
+def test_compile_refuses_bad_names_before_building_any_code(bad, compile_values):
+    with pytest.raises(UnsafeExpression):
+        compile_values('1 + 1', ['a', bad])
+
+
+@pytest.mark.parametrize('compile_values', [compile_sympy_values, compile_ast_values])
+def test_compile_refuses_duplicate_and_non_string_names(compile_values):
+    with pytest.raises(UnsafeExpression):
+        compile_values('a', ['a', 'a'])
+    with pytest.raises(UnsafeExpression):
+        compile_values('a', ['a', 3])
+
+
+def test_injected_name_never_executes(tmp_path):
+    marker = tmp_path / 'pwned'
+    with pytest.raises(UnsafeExpression):
+        compile_ast_values('1', [f'x): open({str(marker)!r}, "w") #'])
+    assert not marker.exists()
