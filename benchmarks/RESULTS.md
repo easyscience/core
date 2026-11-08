@@ -385,3 +385,9 @@ QENS workloads the combination is slightly slower than legacy-fast alone (2.88x 
 with one run per row this is a difference of 10-14%, larger than the A/A band, but the cause was not investigated (candidates:
 the extra `tolist` copy per evaluation, or finite-difference Jacobian evaluations costing more than lmfit's at this size).
 Not a clear gain over `LegacyFastFitter` there; use it where the parameter count is large and dependents are few.
+
+## Test E: constant-time unique names (details in `PLAN-test-e.md`)
+
+`Parameter(0.0)` at 16000 live objects: 4472 -> 22 us; `a + b`: 4454 -> 36 us; flat beyond 1000 live objects; names identical to
+`develop` in the tested sequences. Fit timings: only qens-10 separates (1.29x), the others are indistinguishable within a noisy
+run. No `FastParameter` class is justified by the profile; the fix is one function in `global_object/`.

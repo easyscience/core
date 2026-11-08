@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import os
 import platform
 import statistics
 import subprocess
@@ -170,6 +171,10 @@ def run_workload(
     AssertionError
         If a repeat's result differs from the first (the fit is not deterministic).
     """
+    if os.environ.get('EASYSCIENCE_FAST_NAMES') == '1':  # set for the head tree only by compare.py
+        from easyscience._fast.fast_names import install_fast_names
+
+        install_fast_names()
     times, first, live = [], None, []
     for _ in range(repeats):
         elapsed, result = _fit_once(name, fast or scipy, legacy_fast, scipy, legacy_scipy)
@@ -195,6 +200,7 @@ def run_workload(
             'legacy_fast': legacy_fast,
             'scipy': scipy,
             'legacy_scipy': legacy_scipy,
+            'fast_names': os.environ.get('EASYSCIENCE_FAST_NAMES') == '1',
             'used_fast_path': first['used_fast_path'],
             'python': platform.python_version(),
             'numpy': np.__version__,
