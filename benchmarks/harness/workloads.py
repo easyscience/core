@@ -38,7 +38,8 @@ class Workload:
     weights: object
     n_free: int
     multi: bool = False
-    native_fit_function: object = None  # f(x, p), p in get_free_parameters() order; None if not available
+    native_fit_function: object = None  # f(x, p) (one per dataset if multi); None if not available
+    native_parameters: object = None  # the free Parameters in the order p has; None if not available
 
 
 class _BasisModel(ModelBase):
@@ -106,7 +107,10 @@ def _linear(
     model.set_coefficients(np.clip(truth + 0.3, -_BOUND, _BOUND))
     weights = np.full(n_points, 1.0 / _NOISE_SIGMA)
     native = (lambda x, p: basis @ p) if n_dependents == 0 else None
-    return Workload(name, model, model, x, y, weights, n_free, native_fit_function=native)
+    return Workload(
+        name, model, model, x, y, weights, n_free, native_fit_function=native,
+        native_parameters=list(model._coefficients) if native else None,
+    )
 
 
 def synthetic(n_free: int, n_points: int | None = None, seed: int = 0) -> Workload:
@@ -206,8 +210,153 @@ def multi_detector(n_datasets: int, n_points: int = 500, seed: int = 0) -> Workl
         ys.append(y + rng.normal(scale=_NOISE_SIGMA, size=n_points))
         xs.append(x)
         ws.append(np.full(n_points, 1.0 / _NOISE_SIGMA))
+    sin = np.sin(x)
+
+    def native_for(i: int):
+        base = 1 + 3 * i  # p = [shared, c0, c1, c2 of dataset 0, c0, c1, c2 of dataset 1, ...]
+        return lambda xx, p: p[base] + p[base + 1] * x + p[base + 2] * x**2 + p[0] * sin
+
+    order = [shared] + [q for m in models for q in (m.c0, m.c1, m.c2)]
     return Workload(
-        f'multi-{n_datasets}', models, models, xs, ys, ws, 3 * n_datasets + 1, multi=True
+        f'multi-{n_datasets}', models, models, xs, ys, ws, 3 * n_datasets + 1, multi=True,
+        native_fit_function=[native_for(i) for i in range(n_datasets)], native_parameters=order,
+    )
+
+
+# ---- workloads adapted from the DMSC school notebooks (ess-dmsc-dram/dmsc-school-notebooks, 5-analysis)
+
+def _model_with(name_to_parameter: dict[str, Parameter], call) -> ModelBase:
+    """A ``ModelBase`` exposing the given parameters as class-level properties, evaluated by ``call``."""
+
+    class _Model(ModelBase):
+        def __init__(self):
+            super().__init__()
+            self._named = dict(name_to_parameter)
+
+        def __call__(self, x):
+            return call(self, x)
+
+    for key in name_to_parameter:
+        setattr(_Model, key, property(lambda self, key=key: self._named[key]))
+    return _Model()
+
+
+def quadratic() -> Workload:
+    """Notebook 1, intro: ``y = a x^2 + b x + c`` with 3 free parameters, 25 points, seed 123."""
+    np.random.seed(123)
+    a_true, b_true, c_true, n = -0.9594, 7.294, 3.102, 25
+    x = np.linspace(0, 10, n)
+    yerr = 1 + 1 * np.random.rand(n)
+    y = a_true * x**2 + b_true * x + c_true
+    y += np.abs(y) * 0.1 * np.random.randn(n)
+    pars = {k: Parameter(v, fixed=False) for k, v in (('a', a_true), ('b', b_true), ('c', c_true))}
+    model = _model_with(
+        pars, lambda m, xx: m.a.value * xx**2 + m.b.value * xx + m.c.value
+    )
+    return Workload(
+        'quadratic', model, model, x, y, 1 / yerr, 3,
+        native_fit_function=lambda xx, p: p[0] * xx**2 + p[1] * xx + p[2],
+        native_parameters=[pars['a'], pars['b'], pars['c']],
+    )
+
+
+def gaussian() -> Workload:
+    """Notebook 1, exercise: amplitude * normal pdf(mu, sigma), 40 points, seed 1337, bounded start guesses."""
+    np.random.seed(1337)
+    n = 40
+    x = np.linspace(-10, 10, n)
+    mu = (np.random.rand(1) - 0.5) * 4
+    sigma = np.random.rand(1) * 2 + 1
+    amplitude = np.random.rand(1) * 20
+
+    def shape(xx, a, m, s):
+        return a * np.exp(-0.5 * ((xx - m) / s) ** 2) / (s * np.sqrt(2 * np.pi))
+
+    y = shape(x, amplitude, mu, sigma)
+    y += 0.1 * np.random.rand(n) + 0.1 * y * np.random.rand(n)
+    yerr = 0.1 * np.random.rand(n) + 0.1 * y * np.random.rand(n) + 0.05 + 0.05 * y
+    pars = {
+        'amplitude': Parameter(float(amplitude[0]) * 0.8, min=0.0, max=100.0, fixed=False),
+        'mu': Parameter(float(mu[0]) + 0.5, min=-10.0, max=10.0, fixed=False),
+        'sigma': Parameter(float(sigma[0]) * 1.2, min=0.1, max=10.0, fixed=False),
+    }
+    model = _model_with(
+        pars, lambda m, xx: shape(xx, m.amplitude.value, m.mu.value, m.sigma.value)
+    )
+    return Workload(
+        'gaussian', model, model, x, y, 1 / yerr, 3,
+        native_fit_function=lambda xx, p: shape(xx, p[0], p[1], p[2]),
+        native_parameters=[pars['amplitude'], pars['mu'], pars['sigma']],
+    )
+
+
+_HBAR = 0.6582119569  # meV ps
+_RESOLUTION = 0.01  # meV, Gaussian sigma
+
+
+def _qens_lineshape(energy, scale, delta_fraction, width):
+    """``scale * (f * Gaussian(sigma) + (1 - f) * Voigt(sigma, width))`` on the energy axis (meV)."""
+    from scipy.special import wofz
+
+    norm = 1.0 / (_RESOLUTION * np.sqrt(2 * np.pi))
+    gauss = norm * np.exp(-0.5 * (energy / _RESOLUTION) ** 2)
+    voigt = norm * wofz((energy + 1j * width) / (_RESOLUTION * np.sqrt(2))).real
+    return scale * (delta_fraction * gauss + (1 - delta_fraction) * voigt)
+
+
+def qens(n_q: int, n_energy: int = 160, seed: int = 0) -> Workload:
+    """
+    Notebook 3b, step 4: simultaneous jump-diffusion fit over ``n_q`` Q values.
+
+    Shared free parameters: diffusion coefficient ``D`` (A^2/ps), relaxation time ``tau`` (ps) and the
+    elastic (delta) fraction; per-Q free scale. The Lorentzian width at each Q is a *dependent*
+    parameter ``hbar * D * Q**2 / (1 + D * Q**2 * tau)`` (asteval on the legacy path), so every write
+    of ``D`` or ``tau`` cascades to ``n_q`` dependents. Truth: D = 4.6e-10 m^2/s = 0.046 A^2/ps, tau = 22 ps.
+    """
+    rng = np.random.default_rng(seed)
+    energy = np.linspace(-0.4, 0.4, n_energy)
+    q_values = np.linspace(0.3, 2.0, n_q)
+    d_true, tau_true, f_true = 0.046, 22.0, 0.15
+    scales = rng.uniform(0.8, 1.2, size=n_q)
+    D = Parameter(0.025, min=1e-4, max=1.0, fixed=False)
+    tau = Parameter(18.0, min=1e-2, max=1e3, fixed=False)
+    frac = Parameter(0.3, min=0.0, max=1.0, fixed=False)
+    hbar = Parameter(_HBAR)
+
+    def width_of(d, t, q):
+        return _HBAR * d * q**2 / (1 + d * q**2 * t)
+
+    models, xs, ys, ws, natives, scale_parameters = [], [], [], [], [], []
+    for i, q in enumerate(q_values):
+        truth = _qens_lineshape(energy, scales[i], f_true, width_of(d_true, tau_true, q))
+        sigma = 0.02 * truth + 0.05
+        ys.append(truth + rng.normal(scale=sigma))
+        ws.append(1.0 / sigma)
+        xs.append(energy)
+        scale = Parameter(1.0, min=0.0, max=10.0, fixed=False)
+        gamma = Parameter(0.0)
+        q_parameter = Parameter(float(q))
+        gamma.make_dependent_on(
+            'hbar * D * Q**2 / (1 + D * Q**2 * tau)',
+            {'hbar': hbar, 'D': D, 'Q': q_parameter, 'tau': tau},
+        )
+        models.append(
+            _model_with(
+                {'D': D, 'tau': tau, 'frac': frac, f'scale{i:03d}': scale, f'gamma{i:03d}': gamma},
+                lambda m, xx, i=i: _qens_lineshape(
+                    xx, m._named[f'scale{i:03d}'].value, m.frac.value, m._named[f'gamma{i:03d}'].value
+                ),
+            )
+        )
+        scale_parameters.append(scale)
+        natives.append(
+            lambda xx, p, i=i, q=float(q): _qens_lineshape(
+                xx, p[3 + i], p[2], width_of(p[0], p[1], q)
+            )
+        )
+    return Workload(
+        f'qens-{n_q}', models, models, xs, ys, ws, 3 + n_q, multi=True,
+        native_fit_function=natives, native_parameters=[D, tau, frac] + scale_parameters,
     )
 
 
@@ -219,4 +368,8 @@ WORKLOADS: dict[str, Callable[[], Workload]] = {
     'dependent-100x1000': lambda: dependent_heavy(100, 1000),
     'multi-4': lambda: multi_detector(4),
     'multi-64': lambda: multi_detector(64),
+    'quadratic': quadratic,
+    'gaussian': gaussian,
+    'qens-10': lambda: qens(10),
+    'qens-40': lambda: qens(40),
 }

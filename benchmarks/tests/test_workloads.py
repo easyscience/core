@@ -42,6 +42,7 @@ def test_registry_names():
     assert set(WORKLOADS) == {
         'synthetic-10', 'synthetic-100', 'synthetic-1000',
         'dependent-10x100', 'dependent-100x1000', 'multi-4', 'multi-64',
+        'quadratic', 'gaussian', 'qens-10', 'qens-40',
     }
 
 
@@ -54,14 +55,39 @@ def test_dependents_follow_free_parameters():
 
 
 @pytest.mark.parametrize('n', [3, 12])
-def test_native_function_matches_legacy_model(n):
-    """Native f(x, p) with p in get_free_parameters() order equals the Parameter-reading model."""
-    w = synthetic(n)
+def _native_matches_legacy(w):
+    p = np.array([q.value for q in w.native_parameters])
+    if w.multi:
+        for model, native, x in zip(w.fit_function, w.native_fit_function, w.x):
+            np.testing.assert_allclose(native(x, p), model(x), rtol=1e-12)
+    else:
+        np.testing.assert_allclose(w.native_fit_function(w.x, p), w.fit_function(w.x), rtol=1e-12)
+
+
+@pytest.mark.parametrize('name', ['synthetic-10', 'quadratic', 'gaussian', 'multi-4', 'qens-10'])
+def test_native_function_matches_legacy_model(name):
+    """Native f(x, p), p in native_parameters order, equals the Parameter-reading model at the start values."""
+    w = WORKLOADS[name]()
     assert w.native_fit_function is not None
-    p = np.array([q.value for q in w.obj.get_free_parameters()])
-    np.testing.assert_array_equal(w.native_fit_function(w.x, p), w.fit_function(w.x))
+    _native_matches_legacy(w)
 
 
-def test_no_native_function_for_dependents_and_multi():
+@pytest.mark.parametrize('name', ['synthetic-10', 'quadratic', 'gaussian', 'multi-4', 'qens-10'])
+def test_native_parameters_are_exactly_the_free_parameters(name):
+    w = WORKLOADS[name]()
+    objs = w.obj if w.multi else [w.obj]
+    free = {q.unique_name for o in objs for q in o.get_free_parameters()}
+    assert {q.unique_name for q in w.native_parameters} == free
+    assert len(w.native_parameters) == len(free) == w.n_free
+
+
+def test_no_native_function_for_dependent_heavy():
     assert dependent_heavy(3, 5).native_fit_function is None
-    assert multi_detector(2).native_fit_function is None
+
+
+def test_qens_widths_are_dependent_and_follow_D():
+    w = WORKLOADS['qens-10']()
+    model = w.obj[0]
+    before = model.gamma000.value
+    model.D.value = model.D.value * 2
+    assert model.gamma000.value != before

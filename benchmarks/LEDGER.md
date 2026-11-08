@@ -53,3 +53,8 @@ Plan executed natively on branch `perf-bottleneck-survey`. Standing rule: no com
 - Test B: Finding: free-parameter order is get_free_parameters() order (name-sorted), not declaration order; my first test assumed declaration order and failed (RED for the right reason after fix: equal to legacy).
 - Test B: complete (tests: pytest tests/unit/fast benchmarks/tests -> all passed; A/B in RESULTS.md: 0.93x / 1.15x / 1.09x). Not claimed as a speed-up beyond noise except marginal at 1000.
 - Final: corrected an unexplained one-line corruption in _fast/descriptor_array.py to_dict ('valuesDescriptorNumber,' in place of 'values'), which entered commit 039ebb3 and failed 3 tests; cause unknown (not an edit I made). Suite after fix: 1155 passed, 5 skipped.
+- Test B (fix pass, user request): FastFitter/FastMultiFitter take `parameters=[...]` to fix the layout of p (test_explicit_parameter_order_* RED→GREEN); FastMultiFitter added; runner compares fitted values by parameter (canonical order) instead of engine report order (a real harness defect: legit fits failed the gate, multi-4 and qens-10 RED→GREEN).
+- Test B: notebook workloads quadratic, gaussian, qens-10/-40 added; qens speed-up 3.8x/3.1x comes from native vectorised dependents, other cases inside noise (RESULTS.md).
+- Test B: Finding: calc_covar=False is a no-op for lmfit leastsq; scipy least_squares is 4-8x faster than lmfit at equal chi2 — candidate next lever (needs stderr parity check).
+- Test B: Ruling: the measurement-only stub of lmfit's uncertainty step lives in lmfit_overhead.py, never in src/ — cost if wrong: none.
+- Unexplained edit (earlier): did not recur; tests rerun clean (1119 passed unit, 102 passed fast+benchmarks).

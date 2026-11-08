@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from collections.abc import Sequence
 
 import numpy as np
 
 from easyscience._fast.parameter_array import ParameterArray
 from easyscience.fitting.engine_base import PARAMETER_PREFIX
 from easyscience.fitting.minimizers.minimizer_lmfit import LMFit
+from easyscience.variable import Parameter
 
 
 class FastLMFit(LMFit):
@@ -25,6 +27,16 @@ class FastLMFit(LMFit):
     The model must not keep or modify ``p``: it is a view of the array that is reused every call.
     """
 
+    def __init__(self, obj, fit_function, minimizer_enum=None, parameters: Sequence[Parameter] | None = None):
+        """
+        Parameters
+        ----------
+        parameters : Sequence[Parameter] | None, default=None
+            Order of ``p``; must be exactly the free parameters. ``get_free_parameters()`` order if ``None``.
+        """
+        super().__init__(obj=obj, fit_function=fit_function, minimizer_enum=minimizer_enum)
+        self._parameter_order = None if parameters is None else list(parameters)
+
     def _generate_fit_function(self) -> Callable:
         """
         Snapshot the free ``Parameter`` objects into a ``ParameterArray`` and wrap the native model.
@@ -37,7 +49,15 @@ class FastLMFit(LMFit):
         func = self._original_fit_function
         self._cached_pars = {}
         self._cached_pars_vals = {}
-        for parameter in self._object.get_free_parameters():
+        free = list(self._object.get_free_parameters())
+        if self._parameter_order is not None:
+            # set comparison: a parameter shared by several fit objects is listed once per object
+            if {q.unique_name for q in self._parameter_order} != {q.unique_name for q in free} or len(
+                self._parameter_order
+            ) != len({q.unique_name for q in self._parameter_order}):
+                raise ValueError('`parameters` must be exactly the free parameters of the fit object.')
+            free = self._parameter_order
+        for parameter in free:
             key = parameter.unique_name
             self._cached_pars[key] = parameter
             self._cached_pars_vals[key] = (parameter.value, parameter.error)

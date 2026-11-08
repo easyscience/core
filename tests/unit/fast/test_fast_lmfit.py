@@ -120,3 +120,22 @@ def test_evaluate_uses_given_parameters():
     fitter = FastFitter(obj, native_for(obj))
     pnames = {f'p{k}': v for k, v in zip([obj.m.unique_name, obj.c.unique_name], [2.0, 1.0])}
     np.testing.assert_allclose(fitter.minimizer.evaluate(x, pnames), 2.0 * x + 1.0)
+
+
+def test_explicit_parameter_order_defines_p():
+    """`parameters=[...]` fixes the layout of p, so a native model does not depend on name sorting."""
+    x, y, w = data()
+    obj = Line()
+    # reversed relative to get_free_parameters() order (c, m)
+    f = FastFitter(obj, lambda x, p: p[0] * x + p[1], parameters=[obj.m, obj.c])
+    result = f.fit(x, y, weights=w)
+    assert obj.m.value == pytest.approx(3.0, abs=0.05) and obj.c.value == pytest.approx(-1.0, abs=0.05)
+    assert result.success
+
+
+def test_explicit_parameter_order_must_match_free_parameters():
+    obj = Line()
+    with pytest.raises(FitError, match='free'):
+        FastFitter(obj, native_for(obj), parameters=[obj.m]).fit(*data()[:2], weights=data()[2])
+    with pytest.raises(FitError, match='free'):
+        FastFitter(obj, native_for(obj), parameters=[obj.m, obj.c, obj.k]).fit(*data()[:2], weights=data()[2])

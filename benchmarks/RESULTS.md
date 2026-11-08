@@ -179,3 +179,52 @@ not covered. Thread test: four `FastFitter`s fitting four separate objects concu
 (`test_two_fast_fitters_on_separate_objects_equal_serial`); fitting one object from two threads is neither supported nor tested.
 After convergence the inherited write-back still sets each `Parameter` separately (one observer cascade per parameter),
 not one cascade for all.
+
+## Test B, continued: notebook workloads and multi-dataset (`FastMultiFitter`)
+
+Workloads adapted from the DMSC school notebooks (`5-analysis/1-easyscience_fitting`, `3b-analysis-qens`):
+`quadratic` (3 free parameters, 25 points), `gaussian` (3, nonlinear, 40 points), `qens-N` (N Q-values fitted
+simultaneously; shared D, tau, delta fraction + one scale per Q; the Lorentzian width per Q is an asteval-dependent
+Parameter `hbar*D*Q**2/(1 + D*Q**2*tau)` on the legacy path, computed vectorised inside the native model on the fast path).
+`compare.py --fast`, 3 rounds x 5 repeats, interleaved; equality gate (`p` by parameter, `chi2`, `n_evaluations`) passed for all.
+
+| workload | base median (s) | head median (s) | speed-up | verdict |
+|---|---|---|---|---|
+| quadratic | 0.0023 | 0.0027 | 0.84x | indistinguishable |
+| gaussian | 0.0031 | 0.0039 | 0.80x | indistinguishable |
+| multi-4 | 0.0090 | 0.0081 | 1.12x | indistinguishable |
+| multi-64 | 2.863 | 2.673 | 1.07x | indistinguishable |
+| qens-10 | 0.1846 | 0.0490 | 3.76x | head faster |
+| qens-40 | 1.4443 | 0.4600 | 3.14x | head faster |
+
+**Reading.** Only the dependent-heavy QENS cases speed up (3-4x, ranges do not overlap, far outside the A/A band of
+0.94-1.08). That gain comes from computing the dependent widths inside the native model (one numpy expression) instead of
+cascading through asteval on every write; the engine change alone (multi-4, multi-64, small problems) is inside the noise,
+and the sub-4 ms fits (quadratic, gaussian) are dominated by fixed costs of building the engine. A native model that
+computes dependents itself is an API change for the user, not a transparent speed-up; Test C (SymPy) is the transparent route.
+
+## How much of a fit is lmfit? (`python -m benchmarks.harness.lmfit_overhead <workload>`)
+
+Same native model and start values, single dataset. Medians over 5 fits (3 for 1000). Evaluations: lmfit counts every
+function call including finite-difference Jacobian calls; scipy's `nfev` counts iterations only, so the columns are not
+comparable; `chi2` agrees in all rows.
+
+| driver | synthetic-100 (s) | synthetic-1000 (s) | chi2 (100 / 1000) |
+|---|---|---|---|
+| FastFitter, lmfit default | 0.1562 | 35.46 | 1911.32 / 1043.5 |
+| FastFitter, `calc_covar=False` | 0.1621 | 34.69 | same |
+| lmfit with its uncertainty step stubbed (measurement only) | 0.1470 | not run | 1911.32 |
+| `scipy.optimize.least_squares(method='lm')` | 0.0367 | 4.33 | same |
+| `scipy.optimize.least_squares(method='trf', bounds)` | 0.0963 | 4.77 | same |
+
+Findings:
+1. `calc_covar=False` is a no-op for `leastsq` in the installed lmfit: the covariance still exists
+   (`engine_result.covar is not None`, `errorbars True`). It only gates the numdifftools Hessian path.
+2. lmfit's uncertainty step (`Minimizer._calculate_uncertainties_correlations`, `uncertainties` package) costs about 6%
+   of a 100-parameter fit (0.156 -> 0.147 s). Not the main cost.
+3. Calling scipy directly with the same MINPACK routine is 4.3x faster at 100 parameters and 8.2x at 1000 for the same
+   `chi2`. So most of the fit time (roughly 75-85%) is lmfit's per-evaluation machinery (Parameter bookkeeping, the
+   residual wrapper), not parameter writes and not the model. This is the largest lever measured so far.
+4. Caveats: the scipy rows give no parameter errors; lmfit's stderr would have to be reproduced from the Jacobian
+   (scaled `inv(J^T J)`) and checked against lmfit before the two can be called equivalent. The 1000-parameter lmfit
+   fit took 35 s here but 48 s in the earlier A/B; the machine state differs between runs, so compare within a table only.

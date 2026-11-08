@@ -1,4 +1,6 @@
 import json
+
+import pytest
 import subprocess
 import sys
 
@@ -44,11 +46,12 @@ def test_repeats_do_not_accumulate_registry():
     assert len(sizes) == 3 and len(set(sizes)) == 1
 
 
-def test_fast_run_equals_legacy_run():
+@pytest.mark.parametrize('name', ['synthetic-10', 'quadratic', 'gaussian', 'multi-4', 'qens-10'])
+def test_fast_run_equals_legacy_run(name):
     from benchmarks.harness.compare import compare_results
 
-    legacy = run_workload('synthetic-10', repeats=1)
-    fast = run_workload('synthetic-10', repeats=1, fast=True)
+    legacy = run_workload(name, repeats=1)
+    fast = run_workload(name, repeats=1, fast=True)
     compare_results(legacy, fast)  # raises ResultMismatch if p, chi2 or n_evaluations differ
     assert fast['env']['fast'] is True and legacy['env']['fast'] is False
 

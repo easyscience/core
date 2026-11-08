@@ -28,6 +28,21 @@ from easyscience.fitting.multi_fitter import MultiFitter
 from benchmarks.harness.workloads import WORKLOADS
 
 
+def _canonical_p(workload, first) -> list[float]:
+    """
+    Fitted values in the order of the workload's own free parameters (shared ones once), so results
+    from different engines compare by parameter, not by the order an engine happens to report them.
+    """
+    objects = workload.obj if workload.multi else [workload.obj]
+    seen, ordered = set(), []
+    for obj in objects:
+        for parameter in obj.get_free_parameters():
+            if parameter.unique_name not in seen:
+                seen.add(parameter.unique_name)
+                ordered.append(parameter)
+    return [float(first.p['p' + q.unique_name]) for q in ordered]
+
+
 def _fit_once(name: str, fast: bool = False) -> tuple[float, dict]:
     """
     Build the workload fresh and time only the fit call.
@@ -42,15 +57,28 @@ def _fit_once(name: str, fast: bool = False) -> tuple[float, dict]:
     live = len(global_object.registry)
     workload = WORKLOADS[name]()
     if fast:
-        if workload.native_fit_function is None or workload.multi:
+        if workload.native_fit_function is None:
             raise ValueError(f'workload {name} has no native model for the fast path')
         from easyscience._fast.fast_fitter import FastFitter
+        from easyscience._fast.fast_fitter import FastMultiFitter
 
-        fitter = FastFitter(workload.obj, workload.native_fit_function)
-        start = time.perf_counter()
-        first = fitter.fit(workload.x, workload.y, weights=workload.weights)
-        elapsed = time.perf_counter() - start
-        chi2 = float(first.chi2)
+        if workload.multi:
+            fitter = FastMultiFitter(
+                workload.obj, workload.native_fit_function, parameters=workload.native_parameters
+            )
+            start = time.perf_counter()
+            results = fitter.fit(x=workload.x, y=workload.y, weights=workload.weights)
+            elapsed = time.perf_counter() - start
+            first = results[0]
+            chi2 = float(sum(r.chi2 for r in results))
+        else:
+            fitter = FastFitter(
+                workload.obj, workload.native_fit_function, parameters=workload.native_parameters
+            )
+            start = time.perf_counter()
+            first = fitter.fit(workload.x, workload.y, weights=workload.weights)
+            elapsed = time.perf_counter() - start
+            chi2 = float(first.chi2)
     elif workload.multi:
         fitter = MultiFitter(workload.obj, workload.fit_function)
         start = time.perf_counter()
@@ -66,7 +94,7 @@ def _fit_once(name: str, fast: bool = False) -> tuple[float, dict]:
         chi2 = float(first.chi2)
     result = {
         'success': bool(first.success),
-        'p': [float(v) for v in first.p.values()],
+        'p': _canonical_p(workload, first),
         'chi2': chi2,
         'n_evaluations': int(first.n_evaluations),
         'registry_at_start': live,
