@@ -65,7 +65,7 @@ def test_fast_run_rejected_without_native_function():
 
 @pytest.mark.parametrize(
     'name,expected',
-    [('synthetic-10', True), ('quadratic', True), ('multi-4', True), ('dependent-10x100', False), ('qens-10', False)],
+    [('synthetic-10', True), ('quadratic', True), ('multi-4', True), ('dependent-10x100', True), ('qens-10', True)],
 )
 def test_legacy_fast_run_equals_stock_and_reports_decision(name, expected):
     from benchmarks.harness.compare import compare_results
