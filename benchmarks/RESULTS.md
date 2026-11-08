@@ -12,9 +12,10 @@ Python 3.14, scipp 26.9.0). Anything not listed was not run.
   the editable install.
 - A/A noise floor (`synthetic-100`, base = head = this branch, 5 repeats):
   `base 0.2170s (spread 0.0066) | head 0.2205s (spread 0.0153) | speedup 0.984x`.
-  One A/A pair only (spreads 3% and 7% of the median), so this is NOT an established noise floor. Treat a ratio as real
-  only if `compare.py` prints a verdict other than `indistinguishable` (ranges of the two trees do not overlap).
-  TODO before quoting any A/B ratio: at least 3 interleaved A/A pairs.
+  The first single pair is superseded by three interleaved A/A pairs (`compare.py`, `synthetic-100`, base = head =
+  this branch, 1 round x 5 repeats each): speed-ups 0.940x, 1.062x, 1.083x, all verdict `indistinguishable`.
+  So on this machine a ratio inside about 0.94-1.08 is noise at this repeat count; only believe a ratio outside
+  that band whose verdict is not `indistinguishable`.
 
 ## Micro-benchmarks (µs per call, `python -m benchmarks.harness.micro`, 1000 `Parameter`s alive)
 
@@ -72,20 +73,21 @@ non-default-looking `unique_name`; `__copy__` already skips `unique_name`, so se
 
 ## `develop` baseline (raw data: `benchmarks/results/develop-5660552.json`)
 
-Captured with `python -m benchmarks.harness.capture_baseline ../easyscience-core-develop ...`, lmfit (default
-minimizer), start values 0.3 away from truth. Caveat: a few short test runs (about 2 s of CPU) overlapped the
-`synthetic-1000` repeat, so its spread (7.1 s) is probably inflated; rerun both trees together before quoting any
-A/B ratio for it.
+Recaptured on 2026-11-08 after the `gc.collect()` fix, with nothing else running (`capture_baseline`, lmfit default
+minimizer, start values 0.3 away from truth). The first capture (before the fix and overlapped by test runs) is
+superseded; it gave e.g. synthetic-10 0.009 s and dependent-10x100 0.170 s.
 
 | workload | repeats | median (s) | spread (s) | n_evaluations | chi2 |
 |---|---|---|---|---|---|
-| synthetic-10 | 5 | 0.009 | 0.002 | 34 | 1993.13 |
-| synthetic-100 | 5 | 0.221 | 0.021 | 304 | 1911.32 |
-| synthetic-1000 | 3 | 51.422 | 7.106 | 3004 | 1043.5 |
-| dependent-10x100 | 5 | 0.170 | 0.083 | 34 | 1993.13 |
-| dependent-100x1000 | 3 | 5.897 | 4.377 | 304 | 1911.32 |
-| multi-4 | 5 | 0.009 | 0.002 | 43 | 1993.59 |
-| multi-64 | 3 | 2.834 | 0.160 | 583 | 31641.6 |
+| synthetic-10 | 5 | 0.006 | 0.001 | 34 | 1993.13 |
+| synthetic-100 | 5 | 0.169 | 0.050 | 304 | 1911.32 |
+| synthetic-1000 | 3 | 58.216 | 30.105 | 3004 | 1043.5 |
+| dependent-10x100 | 5 | 0.139 | 0.005 | 34 | 1993.13 |
+| dependent-100x1000 | 3 | 5.596 | 0.114 | 304 | 1911.32 |
+| multi-4 | 5 | 0.010 | 0.003 | 43 | 1993.59 |
+| multi-64 | 3 | 3.285 | 0.307 | 583 | 31641.6 |
+
+`synthetic-1000` is unstable: spread 30 s on a 58 s median, so quote it only with a larger repeat count.
 
 Readings (no A/B yet): `dependent-100x1000` takes 5.9 s against 0.22 s for `synthetic-100`, which solves the same
 optimisation problem (same `n_evaluations`, 304); the extra time is probably the dependent cascade, but the spreads

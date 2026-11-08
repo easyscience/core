@@ -188,3 +188,15 @@ def test_to_dict_does_not_alias_internal_arrays():
     d = a.to_dict()
     for key in ('min', 'max', 'free', 'value'):
         assert not np.shares_memory(d[key], getattr(a, {'min': 'mins', 'max': 'maxs', 'free': 'free', 'value': 'values'}[key]))
+
+
+def test_set_values_leaves_fixed_elements_untouched():
+    a = ParameterArray([1.0, 2.0, 3.0], min=0.0, max=10.0, free=[True, False, True])
+    a.set_values(np.array([5.0, 9.0, 20.0]))
+    np.testing.assert_array_equal(a.values, [5.0, 2.0, 10.0])
+
+
+def test_set_values_all_fixed_changes_nothing():
+    a = ParameterArray([1.0, 2.0], free=False)
+    a.set_values(np.array([7.0, 8.0]))
+    np.testing.assert_array_equal(a.values, [1.0, 2.0])

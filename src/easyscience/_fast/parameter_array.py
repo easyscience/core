@@ -149,7 +149,9 @@ class ParameterArray(FastDescriptorArray):
 
     def set_values(self, new: np.ndarray) -> None:
         """
-        Write ``new`` into the values, clamped to ``[mins, maxs]``, without allocating.
+        Write ``new`` into the free values, clamped to ``[mins, maxs]``, without allocating.
+
+        Elements with ``free == False`` keep their value (and ``variances`` are not touched).
 
         NaN passes through unchanged; infinities clamp to the bound.
 
@@ -162,7 +164,7 @@ class ParameterArray(FastDescriptorArray):
         values = self._array.values
         if new.shape != values.shape:
             raise ValueError(f'`new` must have shape {values.shape}, got {new.shape}.')
-        np.clip(new, self._min, self._max, out=values)
+        np.clip(new, self._min, self._max, out=values, where=self._free)
 
     def convert_unit(self, unit_str: str) -> None:
         """

@@ -20,6 +20,9 @@ Each item gets its own plan and implementation cycle, in this order:
 Harness (on develop) -> A ParameterArray -> B Fast path (lmfit first) -> X Legacy adapter
                      \-> C SymPy (independent; feeds X)
                      \-> D Cython/pybind11 spike (throwaway)
+
+Added after Test A (user request, 2026-11-08), to run after the current plan: E = fast versions of Parameter and
+DescriptorNumber (cheap scalar objects), motivated by the registry-scan and object-creation costs found in Test A.
 ```
 
 ## 3. Benchmark harness (`benchmarks/`)
@@ -41,6 +44,7 @@ Harness (on develop) -> A ParameterArray -> B Fast path (lmfit first) -> X Legac
 - Data: contiguous float64 `values`, `mins`, `maxs`, `variances`, a boolean `free` mask, per-element names. Properties return **views** (test: `np.shares_memory`).
 - No arithmetic dunders: using it as a math operand raises `TypeError`. Deliberate: forces array-first code.
 - Bounds are enforced by one vectorised `np.clip` on write. No observers; dependents arrive in C / X.
+- **Decision (2026-11-08): `set_values` honours the `free` mask**: fixed elements keep their value, so a caller can pass a full-length vector without overwriting fixed parameters. Test B passes the full-length vector; it need not mask.
 - **Criteria (proposed, adjustable):** setting 1000 values <= 10 us (today 1385 us); reading `.values` / `.mins` / `.maxs` < 1 us.
 - Open: how much of `DescriptorArray`'s scipp internals to reuse vs override. Decide in the plan.
 
