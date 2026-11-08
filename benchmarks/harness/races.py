@@ -10,6 +10,8 @@ from __future__ import annotations
 import sys
 import threading
 
+import numpy as np
+
 import easyscience
 from easyscience import Parameter
 
@@ -53,9 +55,39 @@ def unit_race_probe(additions: int = 3000, reads: int = 20000) -> dict[str, int]
     return {'reads': reads, 'wrong_unit': wrong[0]}
 
 
+def pool_fit_probe(n_q: int = 24, workers: int = 8) -> dict[str, int]:
+    """
+    Independent fits in a thread pool against the serial result, with the interpreter switch interval shortened to force
+    interleavings (Test I). ``bare``: ``least_squares`` on private data, no EasyScience objects. ``prebuilt``: ``ScipyFitter.fit``
+    on fitters built serially, each owning its ``Parameter`` objects. A mismatch is a fitted value that differs from the serial
+    run (rtol 1e-12); an error is an exception from the pool.
+    """
+    from benchmarks.harness.independent_fits_i import fit_bare
+    from benchmarks.harness.independent_fits_i import fit_prebuilt
+    from benchmarks.harness.scipp_curve_fit import make_data
+
+    energy, y, sigma, _ = make_data(n_q)
+    out = {}
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for name, driver in (('bare', fit_bare), ('prebuilt', fit_prebuilt)):
+            serial = driver(energy, y, sigma, workers=1)
+            try:
+                pooled = driver(energy, y, sigma, workers=workers)
+                out[f'{name}_mismatches'] = int(np.sum(~np.isclose(pooled, serial, rtol=1e-12, atol=0.0)))
+                out[f'{name}_errors'] = 0
+            except Exception:  # a hazard probe: count it, do not stop
+                out[f'{name}_mismatches'], out[f'{name}_errors'] = 0, 1
+    finally:
+        sys.setswitchinterval(old)
+    return {k: out[k] for k in ('bare_mismatches', 'bare_errors', 'prebuilt_mismatches', 'prebuilt_errors')}
+
+
 def main() -> None:
     print(f'easyscience from {easyscience.__file__}')
     print(unit_race_probe())
+    print(pool_fit_probe())
 
 
 if __name__ == '__main__':

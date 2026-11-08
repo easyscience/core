@@ -58,3 +58,12 @@ def test_two_fast_fitters_on_separate_objects_equal_serial():
     for s, expected in zip(seeds, serial):
         np.testing.assert_allclose(out[s][0], expected[0], rtol=1e-9)
         assert out[s][2] == expected[2]
+
+
+def test_pool_fit_probe_reports_zero_mismatches_for_private_state_and_counts_for_prebuilt_fitters():
+    from benchmarks.harness.races import pool_fit_probe
+
+    out = pool_fit_probe(n_q=8, workers=4)
+    assert out['bare_mismatches'] == 0 and out['bare_errors'] == 0
+    assert set(out) == {'bare_mismatches', 'bare_errors', 'prebuilt_mismatches', 'prebuilt_errors'}
+    assert out['prebuilt_mismatches'] >= 0 and out['prebuilt_errors'] >= 0  # a hazard count, like the unit probe
