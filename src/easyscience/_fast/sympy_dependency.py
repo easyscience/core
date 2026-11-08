@@ -66,7 +66,21 @@ def unregister_function(name: str) -> None:
 
 
 _BINARY = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod)
-_UNARY = (ast.USub, ast.UAdd)
+_UNARY = (ast.USub, ast.UAdd, ast.Not)
+_COMPARE = (ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq)
+_CONDITIONAL_NODES = (ast.IfExp, ast.Compare, ast.BoolOp)
+
+
+class _StripValue(ast.NodeTransformer):
+    """``a.value`` -> ``a`` for mapped names: on floats the value of a parameter is the float itself."""
+
+    def __init__(self, names: set[str]):
+        self.names = names
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
+        if node.attr == 'value' and isinstance(node.value, ast.Name) and node.value.id in self.names:
+            return ast.copy_location(ast.Name(id=node.value.id, ctx=ast.Load()), node)
+        return self.generic_visit(node)
 
 
 class UnsafeExpression(ValueError):
@@ -104,6 +118,7 @@ def gate(expression: str, names: Sequence[str]) -> ast.Expression:
     except SyntaxError as error:
         raise UnsafeExpression(f'not a valid expression: {error.msg}') from None
     allowed_names = set(names)
+    tree = ast.fix_missing_locations(_StripValue(allowed_names).visit(tree))
     call_functions = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
     count = 0
     for node in ast.walk(tree):
@@ -147,8 +162,16 @@ def _check(node: ast.AST, names: set[str], is_call_function: bool) -> None:
         if not isinstance(node.op, _UNARY):
             raise UnsafeExpression(f'unary operator {type(node.op).__name__} is not allowed')
         return
-    if isinstance(node, (ast.operator, ast.unaryop)):
-        return  # operators were checked at their BinOp / UnaryOp parent
+    if isinstance(node, ast.IfExp):
+        return
+    if isinstance(node, ast.Compare):
+        if not all(isinstance(op, _COMPARE) for op in node.ops):
+            raise UnsafeExpression('only < <= > >= == != comparisons are allowed')
+        return
+    if isinstance(node, ast.BoolOp):
+        return
+    if isinstance(node, (ast.operator, ast.unaryop, ast.cmpop, ast.boolop)):
+        return  # operators were checked at their BinOp / UnaryOp / Compare parent
     if isinstance(node, ast.Constant):
         if isinstance(node.value, bool) or not isinstance(node.value, (int, float)) or abs(node.value) > MAX_CONSTANT:
             raise UnsafeExpression(f'constant {node.value!r} is not allowed')
@@ -202,6 +225,8 @@ def compile_sympy_values(expression: str, names: Sequence[str]) -> Callable[...,
         'sinh': sympy.sinh, 'cosh': sympy.cosh, 'tanh': sympy.tanh, 'abs': sympy.Abs,
     }
     tree = gate(expression, names)
+    if any(isinstance(n, _CONDITIONAL_NODES) or (isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not)) for n in ast.walk(tree)):
+        raise UnsafeExpression('conditionals are compiled by compile_ast_values only')
     symbols = {name: sympy.Symbol(name) for name in names}
     custom = {name: sympy.Function(name) for name in _USER_FUNCTIONS}
     constants = {'pi': sympy.pi, 'e': sympy.E}
@@ -209,3 +234,37 @@ def compile_sympy_values(expression: str, names: Sequence[str]) -> Callable[...,
     parse_globals = {'__builtins__': {}, 'Integer': sympy.Integer, 'Float': sympy.Float, 'Rational': sympy.Rational}
     parsed = parse_expr(ast.unparse(tree.body), local_dict={**functions, **constants, **custom, **symbols}, global_dict=parse_globals)
     return sympy.lambdify(list(symbols.values()), parsed, modules=[dict(_USER_FUNCTIONS), 'numpy'])
+
+
+def compile_variance(expression: str, names: Sequence[str]) -> Callable[..., float]:
+    """
+    Gate, then differentiate with SymPy and return ``g(*values, *variances)`` = ``sum_i (df/dx_i)**2 * var_i``.
+
+    This is first-order propagation for *independent* inputs. Unlike chaining Scipp operations, it treats a symbol that
+    appears twice (``'a * b + a'``) as one variable, so the shared-operand correlation is right. Inputs that came from
+    one fit are correlated with each other; their covariance is not available here (``Parameter`` stores none).
+    Needs sympy (fast-spike environment only).
+
+    Raises
+    ------
+    UnsafeExpression
+        If the gate refuses the expression or a name.
+    """
+    import sympy
+    from sympy.parsing.sympy_parser import parse_expr
+
+    tree = gate(expression, names)
+    symbols = [sympy.Symbol(name) for name in names]
+    functions = {
+        'sqrt': sympy.sqrt, 'exp': sympy.exp, 'log': sympy.log, 'log10': lambda v: sympy.log(v, 10), 'sin': sympy.sin,
+        'cos': sympy.cos, 'tan': sympy.tan, 'arcsin': sympy.asin, 'arccos': sympy.acos, 'arctan': sympy.atan,
+        'sinh': sympy.sinh, 'cosh': sympy.cosh, 'tanh': sympy.tanh, 'abs': sympy.Abs,
+    }
+    parse_globals = {'__builtins__': {}, 'Integer': sympy.Integer, 'Float': sympy.Float, 'Rational': sympy.Rational}
+    local = {**functions, 'pi': sympy.pi, 'e': sympy.E, **{name: sympy.Function(name) for name in _USER_FUNCTIONS},
+             **{s.name: s for s in symbols}}
+    parsed = parse_expr(ast.unparse(tree.body), local_dict=local, global_dict=parse_globals)
+    # the gate refuses leading underscores, so no user name can clash with these
+    variances = [sympy.Symbol(f'__var_{i}') for i in range(len(symbols))]
+    total = sum(sympy.diff(parsed, s) ** 2 * v for s, v in zip(symbols, variances))
+    return sympy.lambdify(symbols + variances, total, modules=[dict(_USER_FUNCTIONS), 'numpy'])

@@ -17,14 +17,17 @@ def _clean():
 
 
 class Line(ModelBase):
-    def __init__(self, with_dependent=False, expression='2 * m', unit=''):
+    def __init__(self, with_dependent=False, expression='2 * m', unit='', c_unit='', m0=1.0, chain=False):
         super().__init__()
-        self._m = Parameter(1.0, min=-10, max=10, fixed=False, unit=unit)
-        self._c = Parameter(0.5, min=-10, max=10, fixed=False)
-        self._d = None
+        self._m = Parameter(m0, min=-10, max=10, fixed=False, unit=unit)
+        self._c = Parameter(0.5, min=-10, max=10, fixed=False, unit=c_unit)
+        self._d = self._e = None
         if with_dependent:
             self._d = Parameter(0.0)
-            self._d.make_dependent_on(expression, {'m': self._m})
+            self._d.make_dependent_on(expression, {'m': self._m, 'c': self._c})
+            if chain:
+                self._e = Parameter(0.0)
+                self._e.make_dependent_on('3 * d + m', {'d': self._d, 'm': self._m})
 
     @property
     def m(self):
@@ -35,7 +38,8 @@ class Line(ModelBase):
         return self._c
 
     def __call__(self, x):
-        extra = 0.0 if self._d is None else 1e-3 * self._d.value
+        last = self._e if self._e is not None else self._d
+        extra = 0.0 if last is None else 1e-3 * last.value
         return self.m.value * x + self.c.value + extra
 
 
@@ -67,7 +71,7 @@ def test_dependent_falls_back_equals_stock_and_logs_reason(caplog):
     logger.addHandler(caplog.handler)
     logger.setLevel(logging.INFO)
     try:
-        stock, fast, fitter, a, b = stock_and_fast(with_dependent=True, expression='m if m.value > 0 else -m')
+        stock, fast, fitter, a, b = stock_and_fast(with_dependent=True, expression='m + sum([1, 2])')
     finally:
         logger.removeHandler(caplog.handler)
         logger.setLevel(logging.NOTSET)
@@ -112,26 +116,51 @@ def test_compilable_dependent_uses_fast_path_equals_stock_and_stays_consistent()
     assert (b._d.min, b._d.max) == pytest.approx((a._d.min, a._d.max))
 
 
-def test_asteval_is_not_called_inside_the_loop_for_compiled_dependents():
+def _equal_to_stock(**kwargs):
+    stock, fast, fitter, a, b = stock_and_fast(with_dependent=True, **kwargs)
+    assert fitter.used_fast_path is True
+    assert fast.n_evaluations == stock.n_evaluations
+    assert fast.chi2 == pytest.approx(stock.chi2, rel=1e-10)
+    for stock_p, fast_p in ((a._d, b._d), (a._e, b._e)):
+        if stock_p is not None:
+            assert fast_p.value == pytest.approx(stock_p.value, rel=1e-10)
+            assert fast_p.variance == pytest.approx(stock_p.variance, rel=1e-6)
+            assert str(fast_p.unit) == str(stock_p.unit)
+            assert (fast_p.min, fast_p.max) == pytest.approx((stock_p.min, stock_p.max))
+    return fitter, a, b
+
+
+def test_chained_dependent_is_compiled_and_equals_stock():
+    _equal_to_stock(chain=True)
+
+
+def test_conditional_dependent_is_compiled_and_follows_the_branch_across_zero():
+    _equal_to_stock(expression='m if m.value > 0 else -m', m0=-1.0)  # the fit moves m from -1 to +3, through the branch point
+
+
+def test_dependents_with_one_shared_unit_are_compiled():
+    _equal_to_stock(unit='m', c_unit='m', expression='m * c')
+    _equal_to_stock(unit='m', c_unit='m', expression='m + c', chain=True)
+
+
+def test_inputs_with_different_units_fall_back():
+    _, _, fitter, _, _ = stock_and_fast(with_dependent=True, unit='m', c_unit='cm', expression='m + c')
+    assert fitter.used_fast_path is False
+
+
+def _update_calls(fitter_class, **kwargs):
     x, y, w = data()
-    model = Line(with_dependent=True)
+    model = Line(with_dependent=True, **kwargs)
     calls = []
-    original = model._d._update
-    model._d._update = lambda: (calls.append(1), original())
-    LegacyFastFitter(model, model).fit(x, y, weights=w)
-    assert len(calls) <= 2  # the final write-back only (value and error of m), not one per iteration
+    for parameter in (model._d, model._e):
+        if parameter is not None:
+            original = parameter._update
+            parameter._update = lambda original=original: (calls.append(1), original())
+    fitter_class(model, model).fit(x, y, weights=w)
+    return len(calls)
 
 
-def test_dependent_with_units_falls_back():
-    _, _, fitter, _, _ = stock_and_fast(with_dependent=True, unit='m')
-    assert fitter.used_fast_path is False
-
-
-def test_dependent_of_a_dependent_falls_back():
-    x, y, w = data()
-    model = Line(with_dependent=True)
-    chained = Parameter(0.0)
-    chained.make_dependent_on('3 * d', {'d': model._d})
-    fitter = LegacyFastFitter(model, model)
-    fitter.fit(x, y, weights=w)
-    assert fitter.used_fast_path is False
+@pytest.mark.parametrize('kwargs', [{}, {'chain': True}])
+def test_cascade_is_not_run_per_evaluation_for_compiled_dependents(kwargs):
+    stock, fast = _update_calls(Fitter, **kwargs), _update_calls(LegacyFastFitter, **kwargs)
+    assert fast * 3 < stock, (stock, fast)  # only the write-back after convergence, not one per evaluation

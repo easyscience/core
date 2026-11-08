@@ -67,3 +67,9 @@ Plan executed natively on branch `perf-bottleneck-survey`. Standing rule: no com
 - Scipy engine: Ruling: looser gate (rtol 1e-4, no evaluation-count check) for --scipy only — different optimizer; cost if wrong: a real divergence between 1e-6 and 1e-4 passes.
 - scipp.curve_fit: answered the developer's question with numbers (unsafe_numpy_f 3.5-4.6x faster than default; workers=4 slower at 40 and 400 tiny fits); scope is independent fits only.
 - ParameterArray: Scipp-function retest added (6 tests); hazard: full_value is live (in-place ops bypass bounds), documented in docstring.
+- Test C: Finding (security review x2): dependency-map keys were interpolated into lambda source; fixed (name validation + AST-built lambda), committed 46c83d6.
+- Test C: Ruling (developer): custom functions must work -> `register_function` (trusted Python-side registry; expression can only name them).
+- Test C: Ruling: variance/bounds/unit not updated inside the loop (outputs the residual never reads); verified equal to stock after the fit — cost if wrong: a model reading `.variance` inside `__call__` sees a stale value.
+- Test C: Ruling: shared-unit rule instead of unit conversion: if all inputs have one unit, Scipp never converts, raw floats are exact; mixed units fall back — cost if wrong: missed speed-up only.
+- Test C: Ruling: `compile_variance` not wired into the adapter (changes Parameter.variance vs develop) — developer decision.
+- Test C: Finding: SymPy has no value-speed advantage over the gated AST compile (0.18 vs 0.17 us); its advantage is derivatives (exact variance).

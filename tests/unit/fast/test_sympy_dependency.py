@@ -24,10 +24,10 @@ VALID = [
 # which the caller turns into a fallback to asteval.
 INJECTION = [
     "__import__('os').system('echo hi')", '().__class__.__mro__', 'a.__class__', 'a.__class__.__bases__[0]',
-    'a.value', 'a.value > 0', 'lambda: 1', '(lambda x: x)(1)', '[i for i in (1, 2)]', '{i: i for i in (1,)}',
+    'lambda: 1', '(lambda x: x)(1)', '[i for i in (1, 2)]', '{i: i for i in (1,)}',
     'f"{a}"', "'abc'", 'a[0]', '(c := 1)', "eval('1')", "exec('1')", "open('f')", 'print(1)', '__builtins__',
     '_a', '__a__', 'a; b', 'a +', '', '   ', 'sqrt(a, b=1)', 'sqrt(*args)', 'sqrt(**kw)', 'unknown + 1', 'unknown(a)',
-    'a if a > 0 else -a', 'a < b', 'a and b', 'not a', 'a is b', 'a in b', 'a, b', '[a, b]', '(a, b)', '{a}', 'a @ b',
+    'a is b', 'a in b', 'a.unit', 'a.value.real', 'a.value()', 'b.value.value', 'unknown.value', 'a, b', '[a, b]', '(a, b)', '{a}', 'a @ b',
     'a // b', 'a << 1', 'a & b', '~a', 'await a', 'yield a', '*a', 'a.b.c.d', 'getattr(a, "x")', 'sqrt',
     '9**9**9', 'a ** 1000', '10**100', '1e300 * 1e300', 'a' * 2000, '+'.join(['a'] * 400),
 ]
@@ -144,3 +144,60 @@ def test_registration_validates_name_and_callable():
 def test_a_variable_cannot_shadow_a_registered_function(custom):
     with pytest.raises(UnsafeExpression):
         gate('a', ['a', 'twice'])
+
+
+# --- derivatives: first-order variance propagation, var(f) = sum_i (df/dx_i)^2 var_i for independent inputs ---
+from easyscience import Parameter  # noqa: E402
+from easyscience._fast.sympy_dependency import compile_variance  # noqa: E402
+
+
+@pytest.mark.parametrize('expression', ['2*a', 'a + b', 'a * b', 'a / b', 'sqrt(a**2 + b**2)', 'exp(-a) * b', 'a*b + a'])
+def test_variance_matches_numerical_derivative(expression):
+    f = compile_sympy_values(expression, ('a', 'b'))
+    g = compile_variance(expression, ('a', 'b'))
+    x, var = np.array([1.3, 0.7]), np.array([0.04, 0.09])
+    h = 1e-6
+    grad = [(f(*(x + h * np.eye(2)[i])) - f(*(x - h * np.eye(2)[i]))) / (2 * h) for i in range(2)]
+    assert g(*x, *var) == pytest.approx(sum(gi**2 * v for gi, v in zip(grad, var)), rel=1e-6)
+
+
+def test_variance_agrees_with_parameter_arithmetic_when_each_symbol_appears_once():
+    a, b = Parameter(1.3, variance=0.04), Parameter(0.7, variance=0.09)
+    c = Parameter(0.0)
+    c.make_dependent_on('a * b + 2', {'a': a, 'b': b})
+    g = compile_variance('a * b + 2', ('a', 'b'))
+    assert g(1.3, 0.7, 0.04, 0.09) == pytest.approx(c.variance, rel=1e-12)
+
+
+def test_repeated_symbol_variance_is_right_where_parameter_arithmetic_ignores_the_correlation():
+    a = Parameter(2.0, variance=0.25)
+    b = Parameter(3.0, variance=0.0)
+    c = Parameter(0.0)
+    c.make_dependent_on('a * b + a', {'a': a, 'b': b})
+    exact = compile_variance('a * b + a', ('a', 'b'))(2.0, 3.0, 0.25, 0.0)  # (b + 1)^2 var_a = 16 * 0.25 = 4
+    assert exact == pytest.approx(4.0)
+    assert c.variance != pytest.approx(exact)  # stock treats the two `a` as independent: 9*0.25 + 0.25 = 2.5
+
+
+CONDITIONAL = ['a if a.value > 0 else -a', 'a if a > 0 else -a', 'a if a < b else b', 'a if a >= 1 and b <= 3 else 0', 'b if not a > 1 else a',
+               'a if a != b else 2 * a', 'a.value * 2', 'a if a > 0.5 or b > 9 else 3 * b']
+
+
+@pytest.mark.parametrize('expression', CONDITIONAL)
+def test_ast_compiler_matches_python_semantics_for_conditionals(expression):
+    f = compile_ast_values(expression, ('a', 'b'))
+    for a, b in [(1.0, 2.0), (-1.0, 2.0), (2.0, 1.0), (0.2, 9.5), (1.0, 1.0)]:
+        expected = eval(expression.replace('.value', ''), {}, {'a': a, 'b': b})  # noqa: S307  # fixed test strings
+        assert f(a, b) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize('expression', CONDITIONAL[:3])
+def test_sympy_compiler_refuses_conditionals_so_the_caller_falls_back(expression):
+    with pytest.raises(UnsafeExpression):
+        compile_sympy_values(expression, ('a', 'b'))
+
+
+def test_value_attribute_only_on_a_mapped_name():
+    for bad in ('c.value', 'sqrt.value', '(a+b).value', 'a.value.value'):
+        with pytest.raises(UnsafeExpression):
+            gate(bad, ('a', 'b'))

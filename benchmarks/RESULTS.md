@@ -318,3 +318,38 @@ these functions return new variables and leave the array unchanged. **Hazard rec
 `full_value` is the live Scipp variable, so `fv += ...` changes the array past its bounds, like writing through `values`.
 Not tested: `elemwise_func`, `collapse`, `transpose` (1-D array), bounds propagation through these functions (bounds are not
 tracked by Scipp; interval arithmetic on `mins`/`maxs` would be separate code).
+
+## Test C: compiled dependency expressions (SymPy / gated AST) against asteval
+
+Gate and compilers: `src/easyscience/_fast/sympy_dependency.py`, 183 tests incl. injection corpus, hostile symbol names, custom
+functions, conditionals. Integration: `LegacyFastFitter` (`legacy_adapter._plan`).
+
+**Cost of one dependent recomputation** (`benchmarks/harness/dependency_micro.py` and a float-only asteval probe; expression
+`hbar*D*Q**2/(1+D*Q**2*tau)`, median of 5):
+
+| route | per call |
+|---|---|
+| stock: write a free `Parameter` with one asteval dependent (setter + cascade) | 416 us (609 us in a second run) |
+| asteval on plain floats, string (parsed every call) | 37.6 us |
+| asteval on plain floats, pre-parsed tree | 9.3 us |
+| gated AST compile, floats | 0.17-0.24 us |
+| SymPy `lambdify`, floats | 0.18 us |
+
+Reading: keeping `Parameter`s out of the loop removes ~90% of the cost; asteval itself on floats is not slow (9-38 us) but is still
+40-150x slower than a compiled function. SymPy gives no speed-up over compiling the gated tree for values.
+
+**A/B against develop** (`--legacy-fast`, 3 rounds x 5 repeats, equality gate: p, chi2, n_evaluations), before the generalisation
+below; rerun after it in `abc2.log` (see next table if present):
+
+| workload | base (s) | head (s) | speed-up | verdict |
+|---|---|---|---|---|
+| dependent-10x100 | 0.1327 | 0.0374 | 3.55x | head faster |
+| dependent-100x1000 | 5.0017 | 1.2790 | 3.91x | head faster |
+| qens-10 | 0.1805 | 0.0557 | 3.24x | head faster |
+| qens-40 | 1.4842 | 0.5373 | 2.76x | head faster |
+
+Supersedes the Test X rows for these workloads, which were fallbacks to the stock engine at that time.
+
+**Derivatives / variance** (`compile_variance`): see `PLAN-test-c.md` item 7: exact first-order variance 2.59e-6 against stock 2.38e-5
+for the QENS width expression (stock ignores that `D` and `Q**2` appear twice); 300 ms compile once, 1.8 us per call.
+A unit test shows the same effect on `a*b + a` (exact 4.0, stock 2.5).

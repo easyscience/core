@@ -35,12 +35,15 @@ def _plan(free_parameters: list, compile_values: Callable) -> tuple[str | None, 
     """
     Decide whether the fast write path is safe and, if free parameters have dependents, how to recompute them.
 
-    Safe means: every free parameter is independent, and every observer of a free parameter is a *compilable*
-    dependent: a dimensionless ``Parameter`` with no observers of its own, no desired unit, depending only on
-    dimensionless independent parameters, with an expression that passes the AST gate. The plan lists, per
-    dependent, ``(scalar, function, free indices, constants)``; the loop writes ``scalar.value = function(...)``,
-    skipping asteval and the temporary ``Parameter``. Variance, bounds and unit of a dependent are not updated
-    inside the loop (only its value); the write-back after convergence runs the full cascade.
+    Safe means: every free parameter is independent, and every dependent downstream of a free parameter (also through
+    other dependents) is *compilable*: a ``Parameter`` without a desired unit whose inputs all share its one unit
+    (so Scipp never converts between units and the raw floats are exact), with an expression that passes the AST gate.
+    Compiled values must also reproduce the stock value at the current point, which catches a mismatch the gate cannot see.
+
+    The plan is ordered so every dependent comes after its inputs: a list of ``(scalar, function, slots, constants)``.
+    ``slots`` index a vector that starts as the free values and grows by one entry per dependent. Only the value of a
+    dependent is written inside the loop; its variance, bounds and unit are outputs that the residual never reads, and
+    the write-back after convergence runs the full cascade (tests compare all of them with a stock fit).
 
     Returns
     -------
@@ -48,45 +51,66 @@ def _plan(free_parameters: list, compile_values: Callable) -> tuple[str | None, 
         ``(reason, [])`` if unsafe, else ``(None, plan)``.
     """
     index = {p.unique_name: i for i, p in enumerate(free_parameters)}
-    dependents = {}
-    for parameter in free_parameters:
-        if not parameter.independent:
-            return f'{parameter.unique_name} is a dependent parameter', []
-        for observer in parameter._observers:
-            dependents[observer.unique_name] = observer
-    plan = []
-    for dependent in dependents.values():
-        reason, entry = _compile_dependent(dependent, index, compile_values)
-        if reason is not None:
-            return f'{dependent.unique_name}: {reason}', []
-        plan.append(entry)
-    return None, plan
+    if any(not p.independent for p in free_parameters):
+        return 'a free parameter is itself a dependent parameter', []
+    downstream, queue = {}, [o for p in free_parameters for o in p._observers]
+    while queue:  # every dependent reachable from a free parameter
+        observer = queue.pop()
+        if observer.unique_name in downstream:
+            continue
+        if not isinstance(observer, Parameter) or observer.independent:
+            return f'{observer.unique_name}: observer is not a dependent Parameter', []
+        downstream[observer.unique_name] = observer
+        queue.extend(observer._observers)
+    plan, slots, pending = [], dict(index), dict(downstream)
+    while pending:  # topological order: take dependents whose in-loop inputs are all placed
+        ready = [d for d in pending.values() if all(s.unique_name not in pending for s in d._dependency_map.values())]
+        if not ready:
+            return 'dependency chain could not be ordered', []
+        for dependent in ready:
+            reason, entry = _compile_dependent(dependent, slots, set(downstream), compile_values)
+            if reason is not None:
+                return f'{dependent.unique_name}: {reason}', []
+            slots[dependent.unique_name] = len(slots)
+            plan.append(entry)
+            del pending[dependent.unique_name]
+    reason = _verify(plan, [float(p.value) for p in free_parameters], list(downstream.values()))
+    return (reason, []) if reason else (None, plan)
 
 
-def _compile_dependent(dependent, index: dict, compile_values: Callable):
-    if not isinstance(dependent, Parameter) or dependent.independent:
-        return 'observer is not a dependent Parameter', None
-    if dependent._observers:
-        return 'has dependents of its own', None
-    if dependent._desired_unit is not None or str(dependent.unit) != 'dimensionless':
-        return 'has a unit (only dimensionless dependents are compiled)', None
-    free_names, free_indices, const_names, constants = [], [], [], []
+def _compile_dependent(dependent, slots: dict, in_loop: set, compile_values: Callable):
+    if dependent._desired_unit is not None:
+        return 'has a desired unit (conversion)', None
+    units = {str(source.unit) for source in dependent._dependency_map.values()}
+    if len(units) > 1:
+        return f'inputs have different units {sorted(units)}', None
+    loop_names, loop_slots, const_names, constants = [], [], [], []
     for name, source in dependent._dependency_map.items():
-        if str(source.unit) != 'dimensionless':
-            return f'input {name!r} has a unit', None
-        if source.unique_name in index:
-            free_names.append(name)
-            free_indices.append(index[source.unique_name])
-        elif isinstance(source, Parameter) and not source.independent:
-            return f'input {name!r} is itself dependent', None
+        if source.unique_name in slots:
+            loop_names.append(name)
+            loop_slots.append(slots[source.unique_name])
+        elif source.unique_name in in_loop:
+            return f'input {name!r} is not ordered before it', None
         else:
             const_names.append(name)
             constants.append(float(source.value))
     try:
-        function = compile_values(dependent._clean_dependency_string, free_names + const_names)
+        function = compile_values(dependent._clean_dependency_string, loop_names + const_names)
     except UnsafeExpression as error:
         return f'expression not compilable ({error})', None
-    return None, (dependent._scalar, function, free_indices, constants)
+    return None, (dependent._scalar, function, loop_slots, constants)
+
+
+def _verify(plan: list, free_values: list, dependents: list) -> str | None:
+    """Run the plan at the current values and compare with the stock dependents' values (they are up to date)."""
+    values = list(free_values)
+    for scalar, function, slots, constants in plan:
+        values.append(float(function(*[values[i] for i in slots], *constants)))
+    stock = {id(d._scalar): float(d.value) for d in dependents}
+    for (scalar, *_), computed in zip(plan, values[len(free_values):]):
+        if not np.isclose(computed, stock[id(scalar)], rtol=1e-12, atol=1e-300):
+            return f'compiled value {computed!r} differs from stock {stock[id(scalar)]!r} at the current point'
+    return None
 
 
 class LegacyFastLMFit(LMFit):
@@ -129,8 +153,10 @@ class LegacyFastLMFit(LMFit):
             values = view.tolist()
             for scalar, value in zip(scalars, values):
                 scalar.value = value
-            for scalar, function, indices, constants in plan:
-                scalar.value = float(function(*[values[i] for i in indices], *constants))
+            for scalar, function, slots, constants in plan:
+                value = float(function(*[values[i] for i in slots], *constants))
+                values.append(value)
+                scalar.value = value
             return func(x)
 
         _fit_function.__signature__ = self._create_signature(self._cached_pars)
