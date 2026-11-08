@@ -170,3 +170,36 @@ median time is lower than scipy-direct's by more than the A/A noise band (0.94-1
 
 **Risks to state in the result.** Different algorithm: a multi-minimum problem may end elsewhere. Errors are not Jacobian
 based. `iminuit` is a new dependency; it would live in `fast-spike` only until a decision is made (ADR).
+
+### 13.2 Test I design (Dask / thread-level parallelism), deferred by the developer on 2026-11-08
+
+Status: not started. Whether `dask` is installed in any pixi environment is unchecked; nothing is to be installed without the
+developer's OK.
+
+**Origin.** A Scipp developer noted (2024) that Scipp does not use Dask, but that Scipp functions calling the C++ core release
+the GIL, so Dask in "threaded" mode can give speed-ups for trivially parallel steps.
+
+**Question.** Where does thread-level parallelism pay for fitting: (a) many independent fits, (b) the columns of one
+finite-difference Jacobian?
+
+**Success criterion (to confirm before any code).** >= 1.5x faster than the serial run at equal results (chi2 rtol 1e-6, values
+rtol 1e-4), on the 40 and 400 independent-fit sizes of `benchmarks/harness/scipp_curve_fit.py`, for (a); and for (b) on the
+Gaussian-sum cells of Test D where the model evaluation dominates the fit.
+
+**Design.**
+1. (a) A stdlib `ThreadPoolExecutor` over independent per-Q fits (what Dask's threaded scheduler amounts to here), with each
+   fit owning its own `ParameterArray` / native model. Compare with the serial loop, with `scipp.curve_fit(workers=4)` (processes:
+   1.30 s vs 0.057 s at 40 fits because of the ~1.2 s start-up) and, only if the pool wins, with `dask.delayed` /
+   `dask.bag` to see whether Dask adds anything beyond the pool.
+2. (b) `scipy.optimize.least_squares(jac=callable)` where the callable evaluates the n columns in threads; only for models that
+   release the GIL (numba `nogil`, Cython `prange`/`nogil`, pybind11 `gil_scoped_release`, large NumPy `exp`). Compare with the
+   built-in finite differences and with the OpenMP-inside-the-kernel forms of Test D (which already use all cores; threads on top
+   may oversubscribe them).
+3. Report the GIL release per form (measured, e.g. by thread scaling of the bare model call), not assumed.
+4. Races: the earlier probe found `Parameter` arithmetic temporarily changes another parameter's unit, so shared `Parameter`
+   objects are not thread-safe; only the native `ParameterArray` path is in scope. Extend `benchmarks/harness/races.py` with the
+   pool case.
+
+**Expected limits (stated in advance, not results).** The Python parts of each evaluation hold the GIL, so threads can help only
+when the compiled model call dominates; fits of tiny models (hundreds of points) are Python-bound and may not scale at all.
+Run after Test D, since both compete for the same 12 cores.
