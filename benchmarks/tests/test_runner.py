@@ -1,0 +1,44 @@
+import json
+import subprocess
+import sys
+
+from benchmarks.harness.runner import run_workload
+
+KEYS = {'name', 'repeats', 'times_s', 'median_s', 'spread_s', 'success', 'result', 'env'}
+
+
+def test_run_workload_keys():
+    out = run_workload('synthetic-10', repeats=2)
+    assert KEYS <= set(out)
+    assert {'p', 'chi2', 'n_evaluations'} == set(out['result'])
+    assert {'python', 'numpy', 'scipp', 'easyscience_file', 'git_sha'} <= set(out['env'])
+
+
+def test_repeat_count():
+    assert len(run_workload('synthetic-10', repeats=2)['times_s']) == 2
+
+
+def test_records_import_tree():
+    out = run_workload('synthetic-10', repeats=1)
+    assert out['env']['easyscience_file'].endswith('src/easyscience/__init__.py')
+
+
+def test_multi_workload_runs():
+    out = run_workload('multi-4', repeats=1)
+    assert out['success'] and len(out['result']['p']) == 13
+
+
+def test_cli_writes_json(tmp_path):
+    target = tmp_path / 'out.json'
+    subprocess.run(
+        [sys.executable, '-m', 'benchmarks.harness.runner', 'synthetic-10', '--repeats', '1',
+         '--out', str(target)],
+        check=True,
+    )
+    assert json.loads(target.read_text())['name'] == 'synthetic-10'
+
+
+def test_repeats_do_not_accumulate_registry():
+    """Objects from earlier repeats must not stay alive: name generation is O(live objects)."""
+    sizes = run_workload('synthetic-10', repeats=3)['registry_at_start']
+    assert len(sizes) == 3 and len(set(sizes)) == 1

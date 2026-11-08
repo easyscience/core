@@ -60,6 +60,11 @@ pixi-kernel = '*'  # Pixi Jupyter kernel
 pip = '*'
 easyscience = '*'
 
+[feature.fast-spike.dependencies]
+cython = "*"
+sympy = ">=1.14.0,<2"
+pybind11 = ">=3.1.0,<4"
+
 ##############
 # ENVIRONMENTS
 ##############
@@ -75,6 +80,9 @@ py-314-env = { features = ['py-max', 'dev'] }
 # The `default` environment is developer-oriented for local development
 # and testing with editable installation of the current package.
 default = { features = ['py-max', 'dev'] }
+
+# Throwaway Cython/pybind11 spike (benchmarks/spikes); not used in CI.
+fast-spike-env = { features = ['py-max', 'dev', 'fast-spike'] }
 
 # The `user` environment allows testing with pip-installed dependencies
 # instead of editable installation of the current package.
