@@ -38,6 +38,7 @@ class Workload:
     weights: object
     n_free: int
     multi: bool = False
+    native_fit_function: object = None  # f(x, p), p in get_free_parameters() order; None if not available
 
 
 class _BasisModel(ModelBase):
@@ -104,7 +105,8 @@ def _linear(
     y = model(x) + rng.normal(scale=_NOISE_SIGMA, size=n_points)
     model.set_coefficients(np.clip(truth + 0.3, -_BOUND, _BOUND))
     weights = np.full(n_points, 1.0 / _NOISE_SIGMA)
-    return Workload(name, model, model, x, y, weights, n_free)
+    native = (lambda x, p: basis @ p) if n_dependents == 0 else None
+    return Workload(name, model, model, x, y, weights, n_free, native_fit_function=native)
 
 
 def synthetic(n_free: int, n_points: int | None = None, seed: int = 0) -> Workload:

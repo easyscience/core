@@ -145,3 +145,37 @@ because creation cost is O(live objects) - now `gc.collect()` before each build 
 `compare.py` now alternates base/head subprocesses and prints a verdict. The baseline JSON predates the gc fix;
 recapture before any A/B. Checked and not a defect: `p` for multi workloads covers all datasets (13 values for multi-4).
 Deferred minors are in LEDGER.md.
+
+## Test B: lmfit native fast path (`FastFitter`) against `develop` `Fitter`
+
+Setup: `python -m benchmarks.harness.compare <workload> --base ../easyscience-core-develop --fast`; base runs the
+legacy Parameter-reading model, head runs the native model `f(x, p)` through `FastFitter`; interleaved subprocesses.
+The equality gate (`p`, `chi2`, `n_evaluations`, rtol 1e-6) passed for all three runs. Unit tests additionally show
+equal `n_evaluations`, `chi2` (rel 1e-10) and fitted errors against the legacy `Fitter` on a small problem.
+
+| workload | rounds x repeats | base median (s) | head median (s) | speed-up | verdict |
+|---|---|---|---|---|---|
+| synthetic-10 | 3 x 5 | 0.0059 | 0.0064 | 0.929x | indistinguishable |
+| synthetic-100 | 3 x 5 | 0.1998 | 0.1742 | 1.147x | indistinguishable (spread 0.2 s) |
+| synthetic-1000 | 1 x 3 | 52.56 | 48.16 | 1.091x | ranges do not overlap, but only 3 repeats per tree and the ratio is inside the largest A/A ratio seen (1.083x) |
+
+**Reading.** On this machine the fast path gives, at best, a small speed-up (about 1.1x at 1000 parameters, not
+distinguishable from noise at 10 and 100). Removing the per-parameter writes does not remove the cost of a fit, because
+lmfit itself dominates: a cProfile of one native `synthetic-100` fit (0.41 s under the profiler) attributes 0.17 s to
+lmfit's `__residual` (called 307 times, about 0.5 ms each, of which the native model is a minor part) and 0.135 s to
+lmfit's uncertainty calculation (`_calculate_uncertainties_correlations`, of which `uncertainties.correlated_values`
+is 0.115 s). This is one profile of one workload, so treat the split as indicative. The Test A micro-benchmarks
+(setting 1000 values 225x faster) therefore do not translate to whole-fit time with lmfit as the driver.
+
+**Consequences for the programme.** The remaining cost is inside lmfit (residual wrapper, Parameter bookkeeping, error
+estimate via the `uncertainties` package). Likely next measurements, none done: (a) the same native model through
+`scipy.optimize.least_squares` directly, to see the floor without lmfit; (b) lmfit with `calc_covar=False`, to see what
+the error estimate costs; (c) the dependent workload, where the legacy cascade (5.6 s against 0.14 s without
+dependents) is a larger target than the plain write path, but needs X or C.
+
+**Limits.** lmfit only; single dataset; native models only (the model must take the flat vector in
+`get_free_parameters()` order, which is name-sorted, not declaration order); `MultiFitter`, dependents, bumps and DFO
+not covered. Thread test: four `FastFitter`s fitting four separate objects concurrently equal their serial results
+(`test_two_fast_fitters_on_separate_objects_equal_serial`); fitting one object from two threads is neither supported nor tested.
+After convergence the inherited write-back still sets each `Parameter` separately (one observer cascade per parameter),
+not one cascade for all.

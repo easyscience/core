@@ -51,3 +51,17 @@ def test_dependents_follow_free_parameters():
     free, dependents = w.obj.c0000, w.obj.d0000
     free.value = 1.25
     assert dependents.value == pytest.approx(2.5)
+
+
+@pytest.mark.parametrize('n', [3, 12])
+def test_native_function_matches_legacy_model(n):
+    """Native f(x, p) with p in get_free_parameters() order equals the Parameter-reading model."""
+    w = synthetic(n)
+    assert w.native_fit_function is not None
+    p = np.array([q.value for q in w.obj.get_free_parameters()])
+    np.testing.assert_array_equal(w.native_fit_function(w.x, p), w.fit_function(w.x))
+
+
+def test_no_native_function_for_dependents_and_multi():
+    assert dependent_heavy(3, 5).native_fit_function is None
+    assert multi_detector(2).native_fit_function is None

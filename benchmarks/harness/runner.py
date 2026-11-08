@@ -28,18 +28,30 @@ from easyscience.fitting.multi_fitter import MultiFitter
 from benchmarks.harness.workloads import WORKLOADS
 
 
-def _fit_once(name: str) -> tuple[float, dict]:
+def _fit_once(name: str, fast: bool = False) -> tuple[float, dict]:
     """
     Build the workload fresh and time only the fit call.
 
     Garbage is collected first: object creation costs O(live objects), so objects left over from an
     earlier repeat would slow later repeats and bias any A/B ratio. The number of live objects at
     the start is returned in the result as ``registry_at_start``.
+
+    With ``fast=True`` the workload's native model is fitted with ``FastFitter``.
     """
     gc.collect()
     live = len(global_object.registry)
     workload = WORKLOADS[name]()
-    if workload.multi:
+    if fast:
+        if workload.native_fit_function is None or workload.multi:
+            raise ValueError(f'workload {name} has no native model for the fast path')
+        from easyscience._fast.fast_fitter import FastFitter
+
+        fitter = FastFitter(workload.obj, workload.native_fit_function)
+        start = time.perf_counter()
+        first = fitter.fit(workload.x, workload.y, weights=workload.weights)
+        elapsed = time.perf_counter() - start
+        chi2 = float(first.chi2)
+    elif workload.multi:
         fitter = MultiFitter(workload.obj, workload.fit_function)
         start = time.perf_counter()
         results = fitter.fit(x=workload.x, y=workload.y, weights=workload.weights)
@@ -72,7 +84,7 @@ def _git_sha(path: Path) -> str:
         return 'unknown'
 
 
-def run_workload(name: str, repeats: int = 7) -> dict:
+def run_workload(name: str, repeats: int = 7, fast: bool = False) -> dict:
     """
     Time ``repeats`` fits of workload ``name``.
 
@@ -82,6 +94,8 @@ def run_workload(name: str, repeats: int = 7) -> dict:
         Key of ``WORKLOADS``.
     repeats : int, default=7
         Number of independent timed fits; each rebuilds the workload from the same seed.
+    fast : bool, default=False
+        Fit the native model with ``FastFitter`` (needs ``easyscience._fast``).
 
     Returns
     -------
@@ -97,7 +111,7 @@ def run_workload(name: str, repeats: int = 7) -> dict:
     """
     times, first, live = [], None, []
     for _ in range(repeats):
-        elapsed, result = _fit_once(name)
+        elapsed, result = _fit_once(name, fast)
         times.append(elapsed)
         live.append(result['registry_at_start'])
         if first is None:
@@ -116,6 +130,7 @@ def run_workload(name: str, repeats: int = 7) -> dict:
         'registry_at_start': live,
         'result': {k: first[k] for k in ('p', 'chi2', 'n_evaluations')},
         'env': {
+            'fast': fast,
             'python': platform.python_version(),
             'numpy': np.__version__,
             'scipp': scipp.__version__,
@@ -130,8 +145,9 @@ def main() -> None:
     parser.add_argument('name', choices=sorted(WORKLOADS))
     parser.add_argument('--repeats', type=int, default=7)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--fast', action='store_true', help='fit the native model with FastFitter')
     args = parser.parse_args()
-    args.out.write_text(json.dumps(run_workload(args.name, args.repeats), indent=2))
+    args.out.write_text(json.dumps(run_workload(args.name, args.repeats, args.fast), indent=2))
 
 
 if __name__ == '__main__':

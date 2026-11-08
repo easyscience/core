@@ -90,7 +90,9 @@ def verdict(base: dict, head: dict) -> str:
     return 'indistinguishable'
 
 
-def interleaved_runs(base: Path, head: Path, name: str, repeats: int, rounds: int) -> tuple[dict, dict]:
+def interleaved_runs(
+    base: Path, head: Path, name: str, repeats: int, rounds: int, head_fast: bool = False
+) -> tuple[dict, dict]:
     """
     Alternate base and head subprocesses ``rounds`` times, so drift and thermal state hit both trees
     alike instead of being confounded with run order.
@@ -98,11 +100,11 @@ def interleaved_runs(base: Path, head: Path, name: str, repeats: int, rounds: in
     base_runs, head_runs = [], []
     for _ in range(rounds):
         base_runs.append(run_in_tree(base, name, repeats))
-        head_runs.append(run_in_tree(head, name, repeats))
+        head_runs.append(run_in_tree(head, name, repeats, fast=head_fast))
     return merge_runs(base_runs), merge_runs(head_runs)
 
 
-def run_in_tree(tree: Path, name: str, repeats: int) -> dict:
+def run_in_tree(tree: Path, name: str, repeats: int, fast: bool = False) -> dict:
     """
     Run the runner in a subprocess that imports ``easyscience`` from ``<tree>/src``.
 
@@ -115,7 +117,7 @@ def run_in_tree(tree: Path, name: str, repeats: int) -> dict:
         out = Path(tmp) / 'out.json'
         subprocess.run(
             [sys.executable, '-m', 'benchmarks.harness.runner', name, '--repeats', str(repeats),
-             '--out', str(out)],
+             '--out', str(out), *(['--fast'] if fast else [])],
             cwd=REPO_ROOT, env=env, check=True,
         )
         return json.loads(out.read_text())
@@ -128,9 +130,10 @@ def main() -> None:
     parser.add_argument('--head', type=Path, default=REPO_ROOT, help='default: this checkout')
     parser.add_argument('--repeats', type=int, default=5, help='fits per subprocess')
     parser.add_argument('--rounds', type=int, default=3, help='alternating base/head subprocess pairs')
+    parser.add_argument('--fast', action='store_true', help='head runs the native model with FastFitter')
     parser.add_argument('--save', type=Path, help='write both raw results to this JSON file')
     args = parser.parse_args()
-    base, head = interleaved_runs(args.base, args.head, args.name, args.repeats, args.rounds)
+    base, head = interleaved_runs(args.base, args.head, args.name, args.repeats, args.rounds, args.fast)
     if args.save:
         args.save.write_text(json.dumps({'base': base, 'head': head}, indent=2))
     print(f"base tree: {base['env']['easyscience_file']}")

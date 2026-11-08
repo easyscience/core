@@ -42,3 +42,19 @@ def test_repeats_do_not_accumulate_registry():
     """Objects from earlier repeats must not stay alive: name generation is O(live objects)."""
     sizes = run_workload('synthetic-10', repeats=3)['registry_at_start']
     assert len(sizes) == 3 and len(set(sizes)) == 1
+
+
+def test_fast_run_equals_legacy_run():
+    from benchmarks.harness.compare import compare_results
+
+    legacy = run_workload('synthetic-10', repeats=1)
+    fast = run_workload('synthetic-10', repeats=1, fast=True)
+    compare_results(legacy, fast)  # raises ResultMismatch if p, chi2 or n_evaluations differ
+    assert fast['env']['fast'] is True and legacy['env']['fast'] is False
+
+
+def test_fast_run_rejected_without_native_function():
+    import pytest
+
+    with pytest.raises(ValueError, match='native'):
+        run_workload('dependent-10x100', repeats=1, fast=True)

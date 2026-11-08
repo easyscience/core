@@ -75,7 +75,7 @@ def test_merge_runs_concatenates_times_and_keeps_first_result():
 def test_interleaved_runs_alternate_trees(monkeypatch, tmp_path):
     calls = []
 
-    def fake(tree, name, repeats):
+    def fake(tree, name, repeats, fast=False):
         calls.append(str(tree))
         return _timed([1.0, 1.0])
 

@@ -499,7 +499,7 @@ class FastDescriptorArray(DescriptorBase):
         the properties of DescriptorBase.
         """
         raw_dict = super().to_dict(skip=skip)
-        raw_dict['value'] = self._array.values
+        raw_dict['value'] = self._array.valuesDescriptorNumber,
         raw_dict['unit'] = str(self._array.unit)
         raw_dict['variance'] = self._array.variances
         raw_dict['dimensions'] = self._array.dims

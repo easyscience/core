@@ -29,3 +29,32 @@ def test_legacy_unit_race_probe_runs():
     """Asserts only that the probe runs; the count is a hazard measurement, printed by the CLI."""
     out = unit_race_probe(additions=200, reads=2000)
     assert out['reads'] == 2000 and 0 <= out['wrong_unit'] <= 2000
+
+
+def test_two_fast_fitters_on_separate_objects_equal_serial():
+    """Each engine owns its ParameterArray, so concurrent fits of separate objects equal serial fits."""
+    from benchmarks.harness.workloads import synthetic
+    from easyscience._fast.fast_fitter import FastFitter
+
+    def fit(seed, w=None):
+        # Workloads are built serially: object creation shares the global registry (a known hazard,
+        # see RESULTS.md) and is not what this test is about.
+        w = w or synthetic(10, seed=seed)
+        r = FastFitter(w.obj, w.native_fit_function).fit(w.x, w.y, weights=w.weights)
+        return list(r.p.values()), r.chi2, r.n_evaluations
+
+    seeds = [1, 2, 3, 4]
+    serial = [fit(s) for s in seeds]
+    built = {s: synthetic(10, seed=s) for s in seeds}
+    out, barrier = {}, threading.Barrier(len(seeds))
+
+    def work(s):
+        barrier.wait()
+        out[s] = fit(s, built[s])
+
+    threads = [threading.Thread(target=work, args=(s,)) for s in seeds]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    for s, expected in zip(seeds, serial):
+        np.testing.assert_allclose(out[s][0], expected[0], rtol=1e-9)
+        assert out[s][2] == expected[2]
