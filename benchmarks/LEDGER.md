@@ -62,3 +62,8 @@ Plan executed natively on branch `perf-bottleneck-survey`. Standing rule: no com
 - Test X: Ruling: setter bypass (`_scalar.value = v`) kept: safe exactly when no observers and value pre-clamped (user: do it if safe and faster; reasoning in the module docstring); "faster" is pending the A/B in RESULTS.md — if inside the noise band it is reported as such.
 - Test X: Finding: Fitter.fit rebuilds the minimizer after the fit, so the fast-path flag is reported to the fitter (`used_fast_path`) through a callback, not read from the minimizer.
 - Test X: tests: tests/unit/fast/test_legacy_adapter.py (4) + runner equality/decision tests (5); suite 126 passed, 4 deselected.
+- Scipy engine: Finding (profiling, RED→GREEN by A/B not by unit test): result.jac is Fortran-ordered, J.T@J 39 ms vs 0.3 ms; fixed with np.ascontiguousarray; lm-first with bounds check added (test_bounded_problem_..._uses_lm, test_solution_outside_bounds_..._trf, test_fewer_points_...). First A/B table superseded in RESULTS.md.
+- Scipy engine: Ruling: `method_used` and `used_fast_path` are reported to the fitter by callback because Fitter.fit rebuilds the minimizer — cost if wrong: none.
+- Scipy engine: Ruling: looser gate (rtol 1e-4, no evaluation-count check) for --scipy only — different optimizer; cost if wrong: a real divergence between 1e-6 and 1e-4 passes.
+- scipp.curve_fit: answered the developer's question with numbers (unsafe_numpy_f 3.5-4.6x faster than default; workers=4 slower at 40 and 400 tiny fits); scope is independent fits only.
+- ParameterArray: Scipp-function retest added (6 tests); hazard: full_value is live (in-place ops bypass bounds), documented in docstring.

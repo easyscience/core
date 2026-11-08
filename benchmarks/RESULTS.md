@@ -252,3 +252,69 @@ the developer values the 1.09x at 1000 parameters. The larger win for dependents
 on qens) or Test C.
 
 ## Scipy-direct engine (`ScipyFitter`, `ScipyMultiFitter`): see the table appended after its A/B run.
+
+## Scipy-direct engine (`ScipyFitter`, `ScipyMultiFitter`) against `develop`
+
+`compare.py --scipy`, 3 rounds x 5 repeats (1 x 3 for synthetic-1000), interleaved, native models. **Gate is looser than for
+the other modes** (fitted values rtol 1e-4, evaluation counts not compared, because a different optimizer counts differently);
+all rows passed it. Errors (`stderr`) agree with the lmfit fast path to rtol 1e-3 on the unit-test problem
+(`test_equals_fast_lmfit_values_chi2_and_errors`); not compared on the workloads.
+This table supersedes a first run (synthetic-100 0.64x, multi-64 0.78x) taken before two fixes found by profiling:
+`least_squares` returns the Jacobian Fortran-ordered and `J.T @ J` on it took 39 ms instead of 0.3 ms (the error step cost
+more than the fit), and bounded problems now try `lm` first (`trf` only if the solution leaves the bounds).
+
+| workload | base (s) | head (s) | speed-up | verdict |
+|---|---|---|---|---|
+| synthetic-100 | 0.1613 | 0.0628 | 2.57x | head faster |
+| synthetic-1000 | 38.38 | 3.642 | 10.54x | head faster (3 repeats, tight spreads) |
+| quadratic | 0.0022 | 0.0015 | 1.48x | indistinguishable |
+| gaussian | 0.0031 | 0.0023 | 1.35x | indistinguishable |
+| multi-4 | 0.0091 | 0.0042 | 2.15x | head faster |
+| multi-64 | 2.778 | 2.238 | 1.24x | head faster (spread 1.0 s on base) |
+| qens-10 (dependents) | 0.1775 | 0.0521 | 3.41x | head faster |
+| qens-40 (dependents) | 1.442 | 0.5154 | 2.80x | head faster |
+
+**Reading.** Driving scipy directly is the largest measured speed-up so far, growing with the parameter count (2.6x at
+100, 10.5x at 1000). `multi-64` gains least; not investigated (candidate: the concatenation in `FastMultiFitter`'s
+wrapper, or its 1 s spread). Limits: native models only; bounded multi-minimum problems may end in a different local minimum than
+lmfit (the gate checks the workloads, not the general case); no progress callback; errors at a bound unvalidated.
+Compare with `RESULTS.md` "How much of a fit is lmfit?": the standalone numbers predicted 4x and 8x for the plain call.
+
+## Independent per-Q fits: `scipp.curve_fit`, `unsafe_numpy_f` and `workers` (`benchmarks/harness/scipp_curve_fit.py`)
+
+Question from the developer: do `unsafe_numpy_f=True` and `workers>1` help? Neither had been tested before. Setup: N
+independent fits (one per Q), 3 free parameters each (scale, delta fraction, Lorentzian width), 160 points each, identical
+math written with Scipp operations and with NumPy, unbounded parameters (all drivers run MINPACK `lm`); every driver's fitted values
+agree with the first driver to rtol 1e-3 (the script raises otherwise). Median of 3 runs. The two loop rows include
+creating the `Parameter`s, a `ModelBase` subclass and a fitter per Q, which is what a user of the loop would pay.
+
+| driver | 40 fits (s) | 400 fits (s) |
+|---|---|---|
+| stock `Fitter` (lmfit), loop | 0.1271 | 1.2885 |
+| `ScipyFitter`, loop | 0.1197 | 1.2568 |
+| `scipp.curve_fit`, default (Scipp-operation model) | 0.2654 | 2.6001 |
+| `scipp.curve_fit`, `unsafe_numpy_f=True` | 0.0571 | 0.7350 |
+| `scipp.curve_fit`, `unsafe_numpy_f=True`, `workers=4` | 1.2977 | 1.5412 |
+
+**Reading.**
+- `unsafe_numpy_f=True` is 4.6x faster than the default at 40 fits and 3.5x at 400, and 2.2x / 1.75x faster than the stock
+  `Fitter` loop. For many small independent fits this is the cheapest lever found, as Scipp's documentation says. It drops
+  Scipp's unit checking inside `f` (NumPy arrays in and out), so it is a trade of safety for speed.
+- `workers=4` is slower here: about 1.2 s fixed cost (process start-up) at 40 fits and still 2.1x slower than `workers=1` at
+  400 fits of about 2 ms each. Parallel workers only pay off when each curve costs much more than the start-up cost; the
+  crossover was not located (not measured for larger or slower fits). `workers` does not parallelise a single fit and
+  `scipy.optimize.least_squares` has no such option.
+- `ScipyFitter` in a loop is only 6% faster than the stock loop: for tiny fits the cost is per-fit object construction
+  (Parameters, model class, fitter), not the optimizer. The `unsafe_numpy_f` path avoids all of that by working on arrays.
+- Scope: independent fits only. `scipp.curve_fit` cannot share parameters between curves, so it does not replace `MultiFitter`.
+
+## `ParameterArray` re-test with Scipp functions (developer note)
+
+`sc.elemwise_func`, `variances`, `stddevs`, `collapse`, `add`, `divide`, `multiply`, `subtract` (not "substract"), `pow`,
+`negative`, `transpose`, `isclose` all exist in the installed Scipp 26.9.0. New tests (`test_parameter_array.py`, last six) show,
+on `ParameterArray.full_value`: units and variances propagate (add 0.1+0.2=0.3, `pow(x, 2)` variance `(2x)^2 var`, multiply gives
+`m^2`); the same-operand rule holds (`x - x` has variance 0, `x * x` has variance `4 x^2 var`), as for scalar `Parameter`s;
+these functions return new variables and leave the array unchanged. **Hazard recorded in a test and the class docstring:**
+`full_value` is the live Scipp variable, so `fv += ...` changes the array past its bounds, like writing through `values`.
+Not tested: `elemwise_func`, `collapse`, `transpose` (1-D array), bounds propagation through these functions (bounds are not
+tracked by Scipp; interval arithmetic on `mins`/`maxs` would be separate code).

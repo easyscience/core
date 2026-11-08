@@ -200,3 +200,68 @@ def test_set_values_all_fixed_changes_nothing():
     a = ParameterArray([1.0, 2.0], free=False)
     a.set_values(np.array([7.0, 8.0]))
     np.testing.assert_array_equal(a.values, [1.0, 2.0])
+
+
+# --- Scipp functions on the underlying Variable (user note: add, multiply, pow, isclose, stddevs, ...) ----------------
+def _with_variance():
+    return ParameterArray([1.0, 2.0, 3.0], unit='m', variance=[0.1, 0.1, 0.1], min=0.0, max=10.0)
+
+
+def test_scipp_functions_propagate_units_and_variances():
+    import scipp as sc
+
+    a, fv = _with_variance(), _with_variance().full_value
+    other = sc.array(dims=fv.dims, values=[1.0, 1.0, 1.0], variances=[0.2] * 3, unit='m')
+    np.testing.assert_allclose(sc.add(fv, other).variances, [0.3] * 3)
+    np.testing.assert_allclose(sc.subtract(fv, other).values, [0.0, 1.0, 2.0])
+    product = sc.multiply(fv, other)
+    assert product.unit == 'm^2'
+    np.testing.assert_allclose(product.values, [1.0, 2.0, 3.0])
+    assert sc.divide(fv, other).unit == 'dimensionless'
+    np.testing.assert_allclose(sc.pow(fv, 2).values, [1.0, 4.0, 9.0])
+    np.testing.assert_allclose(sc.pow(fv, 2).variances, [0.4, 1.6, 3.6])  # (2 x)^2 var
+    np.testing.assert_allclose(sc.negative(fv).values, [-1.0, -2.0, -3.0])
+    np.testing.assert_allclose(sc.stddevs(fv).values, np.sqrt([0.1] * 3))
+    assert a.full_value is a.full_value  # the live variable, not a copy
+
+
+def test_scipp_functions_do_not_change_the_parameter_array():
+    import scipp as sc
+
+    a = _with_variance()
+    before = (a.values.copy(), a.variances.copy())
+    sc.add(a.full_value, a.full_value)
+    sc.multiply(a.full_value, a.full_value)
+    sc.negative(a.full_value)
+    np.testing.assert_array_equal(a.values, before[0])
+    np.testing.assert_array_equal(a.variances, before[1])
+
+
+def test_same_operand_variance_is_correlated_like_parameter():
+    """x - x = 0 and x * x has variance 4 x^2 var (scipp detects the same object), as for scalar Parameters."""
+    import scipp as sc
+
+    fv = _with_variance().full_value
+    np.testing.assert_array_equal(sc.subtract(fv, fv).variances, [0.0, 0.0, 0.0])
+    np.testing.assert_allclose(sc.multiply(fv, fv).variances, 4 * fv.values**2 * 0.1)
+
+
+def test_isclose_and_allclose_work_on_values():
+    import scipp as sc
+
+    a = _with_variance()
+    other = sc.array(dims=a.full_value.dims, values=[1.0, 2.5, 3.0], unit='m')
+    tolerance = sc.scalar(0.1, unit='m')
+    np.testing.assert_array_equal(
+        sc.isclose(a.full_value, other, rtol=sc.scalar(0.0), atol=tolerance).values, [True, False, True]
+    )
+
+
+def test_in_place_scipp_operator_on_full_value_bypasses_bounds():
+    """HAZARD (documented): full_value is live, so `fv += 100` changes the array past its max of 10."""
+    a = _with_variance()
+    fv = a.full_value
+    import scipp as sc
+
+    fv += sc.scalar(100.0, unit='m')
+    assert a.values.max() > 10.0

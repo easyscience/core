@@ -22,7 +22,8 @@ class ParameterArray(FastDescriptorArray):
     operators on purpose, so it cannot be used as a lazy mathematical operand: do the arithmetic on
     ``values`` with NumPy or Scipp.
 
-    Only :meth:`set_values` clamps. Writing through the ``values`` view bypasses the bounds, and the
+    Only :meth:`set_values` clamps. Writing through the ``values`` view, or in place on ``full_value`` (the live Scipp
+    variable; Scipp functions such as ``sc.add`` or ``sc.pow`` return new variables and are safe), bypasses the bounds, and the
     unit is fixed once the array exists (``convert_unit`` raises) because ``mins`` and ``maxs`` carry
     no unit of their own.
     """
