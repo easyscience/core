@@ -73,3 +73,6 @@ Plan executed natively on branch `faster-fitting`. Standing rule: no commits wit
 - Test C: Ruling: shared-unit rule instead of unit conversion: if all inputs have one unit, Scipp never converts, raw floats are exact; mixed units fall back — cost if wrong: missed speed-up only.
 - Test C: Ruling: `compile_variance` not wired into the adapter (changes Parameter.variance vs develop) — developer decision.
 - Test C: Finding: SymPy has no value-speed advantage over the gated AST compile (0.18 vs 0.17 us); its advantage is derivatives (exact variance).
+- LegacyScipy: Finding: legacy models through scipy: 1.71x synthetic-100 (legacy-fast 1.04x), but 10-14% slower than legacy-fast on qens-10/40; not investigated.
+- LegacyScipy: Ruling: engine falls back to stock lmfit (logged) on ineligible plan or progress callback — cost if wrong: none (stock path).
+- Process: Mistake: launched the timing job before reading a failing benchmark test (a fake lacking the new argument); fixed without running tests during timings, then verified: 342 passed.

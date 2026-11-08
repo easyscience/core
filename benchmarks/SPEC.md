@@ -163,5 +163,10 @@ median time is lower than scipy-direct's by more than the A/A noise band (0.94-1
    and the parameter count at which the ranking changes.
 6. Race and fallback behaviour as for the other engines (two fitters in threads; progress callback refused or supported).
 
+7. **Analytic-gradient variant** (developer question, 2026-11-08: would a fast `Parameter`/`ParameterArray` fix the many-parameter
+   weakness?). Not by itself: the cost is the number of evaluations (about 2n per numerical gradient), not the cost of one. What can
+   help is passing iminuit an analytic gradient, e.g. from SymPy derivatives (`compile_variance` shows the machinery) held next to the
+   `ParameterArray`. Test it as a second engine variant; unmeasured, so no claim until then.
+
 **Risks to state in the result.** Different algorithm: a multi-minimum problem may end elsewhere. Errors are not Jacobian
 based. `iminuit` is a new dependency; it would live in `fast-spike` only until a decision is made (ADR).

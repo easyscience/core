@@ -363,3 +363,25 @@ all four passed it). Timings are within run-to-run variation of the first table;
 | dependent-100x1000 | 4.9917 | 1.3129 | 3.80x | 3.91x | head faster |
 | qens-10 | 0.1790 | 0.0538 | 3.33x | 3.24x | head faster |
 | qens-40 | 1.4369 | 0.5410 | 2.66x | 2.76x | head faster |
+
+## Legacy models through scipy (`LegacyScipyFitter`)
+
+Legacy `f(x)` models (reading `Parameter`s) fitted by `scipy.optimize.least_squares`, with direct scalar writes and compiled
+dependents. `--legacy-scipy`, 3 rounds x 5 repeats, looser scipy gate (values and chi2 rtol 1e-4, evaluations not compared);
+all rows passed it. Suite after the change: 342 passed, 4 skipped.
+
+| workload | base (s) | head (s) | speed-up | legacy-fast (earlier) | scipy native (earlier) | verdict |
+|---|---|---|---|---|---|---|
+| synthetic-100 | 0.1642 | 0.0958 | 1.71x | 1.04x | 2.57x | head faster |
+| dependent-10x100 | 0.1296 | 0.0354 | 3.66x | 3.53x | - | head faster |
+| qens-10 | 0.1822 | 0.0633 | 2.88x | 3.33x | 3.41x | head faster |
+| qens-40 | 1.4373 | 0.6151 | 2.34x | 2.66x | 2.80x | head faster |
+| multi-4 | 0.0107 | 0.0059 | 1.80x | - | 2.15x | head faster |
+| quadratic | 0.0023 | 0.0016 | 1.40x | - | 1.48x | indistinguishable |
+
+**Reading.** Legacy models gain from the scipy driver (synthetic-100: 1.04x -> 1.71x) but stay below the native scipy numbers
+(2.57x), because the legacy model still reads `Parameter.value` through scipp scalars on every evaluation. On the dependent-heavy
+QENS workloads the combination is slightly slower than legacy-fast alone (2.88x vs 3.33x at qens-10, 2.34x vs 2.66x at qens-40);
+with one run per row this is a difference of 10-14%, larger than the A/A band, but the cause was not investigated (candidates:
+the extra `tolist` copy per evaluation, or finite-difference Jacobian evaluations costing more than lmfit's at this size).
+Not a clear gain over `LegacyFastFitter` there; use it where the parameter count is large and dependents are few.
