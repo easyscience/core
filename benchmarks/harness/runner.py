@@ -43,7 +43,7 @@ def _canonical_p(workload, first) -> list[float]:
     return [float(first.p['p' + q.unique_name]) for q in ordered]
 
 
-def _fit_once(name: str, fast: bool = False, legacy_fast: bool = False) -> tuple[float, dict]:
+def _fit_once(name: str, fast: bool = False, legacy_fast: bool = False, scipy: bool = False) -> tuple[float, dict]:
     """
     Build the workload fresh and time only the fit call.
 
@@ -78,8 +78,12 @@ def _fit_once(name: str, fast: bool = False, legacy_fast: bool = False) -> tuple
     elif fast:
         if workload.native_fit_function is None:
             raise ValueError(f'workload {name} has no native model for the fast path')
-        from easyscience._fast.fast_fitter import FastFitter
-        from easyscience._fast.fast_fitter import FastMultiFitter
+        if scipy:
+            from easyscience._fast.scipy_engine import ScipyFitter as FastFitter
+            from easyscience._fast.scipy_engine import ScipyMultiFitter as FastMultiFitter
+        else:
+            from easyscience._fast.fast_fitter import FastFitter
+            from easyscience._fast.fast_fitter import FastMultiFitter
 
         if workload.multi:
             fitter = FastMultiFitter(
@@ -133,7 +137,7 @@ def _git_sha(path: Path) -> str:
 
 
 def run_workload(
-    name: str, repeats: int = 7, fast: bool = False, legacy_fast: bool = False
+    name: str, repeats: int = 7, fast: bool = False, legacy_fast: bool = False, scipy: bool = False
 ) -> dict:
     """
     Time ``repeats`` fits of workload ``name``.
@@ -161,7 +165,7 @@ def run_workload(
     """
     times, first, live = [], None, []
     for _ in range(repeats):
-        elapsed, result = _fit_once(name, fast, legacy_fast)
+        elapsed, result = _fit_once(name, fast or scipy, legacy_fast, scipy)
         times.append(elapsed)
         live.append(result['registry_at_start'])
         if first is None:
@@ -182,6 +186,7 @@ def run_workload(
         'env': {
             'fast': fast,
             'legacy_fast': legacy_fast,
+            'scipy': scipy,
             'used_fast_path': first['used_fast_path'],
             'python': platform.python_version(),
             'numpy': np.__version__,
@@ -198,9 +203,10 @@ def main() -> None:
     parser.add_argument('--repeats', type=int, default=7)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--fast', action='store_true', help='fit the native model with FastFitter')
+    parser.add_argument('--scipy', action='store_true', help='native model through scipy least_squares')
     parser.add_argument('--legacy-fast', action='store_true', help='fit the legacy model with LegacyFastFitter')
     args = parser.parse_args()
-    args.out.write_text(json.dumps(run_workload(args.name, args.repeats, args.fast, args.legacy_fast), indent=2))
+    args.out.write_text(json.dumps(run_workload(args.name, args.repeats, args.fast, args.legacy_fast, args.scipy), indent=2))
 
 
 if __name__ == '__main__':

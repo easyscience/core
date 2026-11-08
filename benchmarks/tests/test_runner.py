@@ -74,3 +74,12 @@ def test_legacy_fast_run_equals_stock_and_reports_decision(name, expected):
     fast = run_workload(name, repeats=1, legacy_fast=True)
     compare_results(stock, fast)
     assert fast['env']['used_fast_path'] is expected
+
+
+@pytest.mark.parametrize('name', ['synthetic-10', 'quadratic', 'gaussian', 'multi-4', 'qens-10'])
+def test_scipy_run_agrees_with_stock_within_the_loose_gate(name):
+    from benchmarks.harness.compare import compare_results
+
+    stock = run_workload(name, repeats=1)
+    got = run_workload(name, repeats=1, scipy=True)
+    compare_results(stock, got, rtol=1e-4, check_evaluations=False)

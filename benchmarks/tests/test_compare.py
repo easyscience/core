@@ -75,10 +75,18 @@ def test_merge_runs_concatenates_times_and_keeps_first_result():
 def test_interleaved_runs_alternate_trees(monkeypatch, tmp_path):
     calls = []
 
-    def fake(tree, name, repeats, fast=False, legacy_fast=False):
+    def fake(tree, name, repeats, fast=False, legacy_fast=False, scipy=False):
         calls.append(str(tree))
         return _timed([1.0, 1.0])
 
     monkeypatch.setattr(compare_module, 'run_in_tree', fake)
     compare_module.interleaved_runs(tmp_path / 'base', tmp_path / 'head', 'x', repeats=2, rounds=3)
     assert [c.rsplit('/', 1)[1] for c in calls] == ['base', 'head'] * 3
+
+
+def test_check_evaluations_can_be_switched_off():
+    base, head = _result(), _result()
+    head['result']['n_evaluations'] += 5
+    with pytest.raises(ResultMismatch):
+        compare_results(base, head)
+    compare_results(base, head, check_evaluations=False)

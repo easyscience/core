@@ -72,6 +72,7 @@ class FastLMFit(LMFit):
         argument_names = [PARAMETER_PREFIX + str(key) for key in self._cached_pars]
         view = array.values
         n = len(argument_names)
+        self._array = array  # kept for engines that drive the vector directly (scipy_engine)
 
         def _fit_function(x: np.ndarray, **kwargs) -> np.ndarray:
             array.set_values(np.fromiter((kwargs[name] for name in argument_names), float, n))

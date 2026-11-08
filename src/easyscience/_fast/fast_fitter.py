@@ -19,13 +19,14 @@ class _FastEngineMixin:
     """Selects ``FastLMFit`` and remembers the optional explicit parameter order."""
 
     _parameter_order: list[Parameter] | None = None
+    _engine = FastLMFit
 
     def _update_minimizer(self, minimizer_enum: Minimizers) -> None:
         if minimizer_enum.package != 'lm':
             raise NotImplementedError(
                 f'The fast path supports lmfit only, not {minimizer_enum.name}. Use Fitter.'
             )
-        self._minimizer = FastLMFit(
+        self._minimizer = self._engine(
             obj=self._fit_object,
             fit_function=self.fit_function,
             minimizer_enum=minimizer_enum,
