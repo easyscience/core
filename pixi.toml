@@ -67,6 +67,11 @@ pybind11 = ">=3.1.0,<4"
 numba = ">=0.68.1,<0.69"
 iminuit = ">=2.30,<3"
 
+# Test H (sampling backends). Separate from fast-spike: pytensor (PyMC) needs numba <= 0.67, fast-spike pins numba >= 0.68.1.
+[feature.sampling-spike.dependencies]
+pymc = ">=5.16"
+dynesty = ">=2.1"
+
 ##############
 # ENVIRONMENTS
 ##############
@@ -85,6 +90,8 @@ default = { features = ['py-max', 'dev'] }
 
 # Throwaway Cython/pybind11 spike (benchmarks/spikes); not used in CI.
 fast-spike-env = { features = ['py-max', 'dev', 'fast-spike'] }
+# Test H: PyMC and Dynesty, without the numba pin of fast-spike; not used in CI.
+sampling-spike-env = { features = ['py-max', 'dev', 'sampling-spike'] }
 
 # The `user` environment allows testing with pip-installed dependencies
 # instead of editable installation of the current package.

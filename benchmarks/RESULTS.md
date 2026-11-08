@@ -411,3 +411,5 @@ One CPU pinned, AC power, three repeats. All engines equal to stock lmfit (chi2 
 - BUMPS fits with the native-vector function: identical results and evaluation counts, speed-up within noise (1.1x-1.24x at 100-1000
   parameters). BUMPS `lm` is 3x-5x slower than the scipy engine because of its Python QR step.
 - DREAM: 1.35x on a 10-parameter model, none on 3-parameter models; engine-level only (public `Sampler` unchanged).
+
+- Test H (2026-11-08): sampling backends vs DREAM; no backend meets the half-time criterion on any workload (dynesty ~12x slower at 10 parameters, pymc DEMetropolisZ ~1.8x slower). See benchmarks/PLAN-test-h.md.

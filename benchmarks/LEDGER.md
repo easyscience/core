@@ -101,3 +101,5 @@ Plan executed natively on branch `faster-fitting`. Standing rule: no commits wit
 - Tests F/G: Status: ponytail-review findings 1-9 (see conversation) not yet applied; code uncommitted; pixi run check NOT RUN (project rule).
 - Tests F/G (review fixes): Finding: Minuit reports a degenerate model (m + c) as valid with accurate covariance (errors 2.09), so hesse_failed is only set for cases like a flat cost; the guard stays but the test uses a flat cost. A parameter pinned at a bound gets error 0.000 from Minuit (observation, unchanged).
 - Tests F/G (review fixes): fixed findings 1 (switch_minimizer rejects non-BUMPS, default still maps), 2 (nllf and chi2/evaluation-count equality against the real stock engine, 8 tests), 3 (IminuitMultiFitter deleted), 4 (no errors after a failed HESSE), 5 (Jacobian shape check), 7, 8, 9 (unknown engine_kwargs raise); 6 recorded as a limit in PLAN-test-fg.md.
+
+- 2026-11-08 Test H: first gaussian rows invalid (unnormalised DREAM weights in set_long_run_reference, reference std ~1e9 off); fixed, test added, gaussian rerun. Used separate pixi env sampling-spike-env (pytensor needs numba <= 0.67).
