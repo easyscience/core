@@ -228,3 +228,27 @@ Findings:
 4. Caveats: the scipy rows give no parameter errors; lmfit's stderr would have to be reproduced from the Jacobian
    (scaled `inv(J^T J)`) and checked against lmfit before the two can be called equivalent. The 1000-parameter lmfit
    fit took 35 s here but 48 s in the earlier A/B; the machine state differs between runs, so compare within a table only.
+
+## Test X: legacy adapter (`LegacyFastFitter`), models that read `Parameter.value`
+
+`compare.py --legacy-fast`, 3 rounds x 5 repeats (1 x 3 for synthetic-1000), interleaved. Equality gate (values by
+parameter, `chi2`, `n_evaluations`) passed for all. **Caveat:** I ran the unit tests while this job was running (about
+10 s of CPU in total), so treat the timings as slightly disturbed; all rows but one are indistinguishable anyway.
+
+| workload | fast path used | base (s) | head (s) | speed-up | verdict |
+|---|---|---|---|---|---|
+| synthetic-100 | yes | 0.1615 | 0.1553 | 1.04x | indistinguishable |
+| quadratic | yes | 0.0022 | 0.0028 | 0.81x | indistinguishable |
+| multi-64 | yes | 2.7467 | 2.7706 | 0.99x | indistinguishable |
+| dependent-10x100 | no (fallback, dependents) | 0.1311 | 0.1287 | 1.02x | indistinguishable |
+| qens-10 | no (fallback, dependents) | 0.1763 | 0.1774 | 0.99x | indistinguishable |
+| synthetic-1000 | yes | 41.26 | 37.87 | 1.09x | head faster (3 repeats, inside the A/A ratio range) |
+
+**Reading.** The adapter is correct (same results, correct fallback decisions) but gives no measurable speed-up: the
+setter bypass saves about 1 us per write, a small part of an lmfit evaluation (about 0.5 ms at 100 parameters). Fallback rows
+are A/A by construction (the stock engine runs) and confirm the noise level: 0.99x-1.02x. The bypass is safe (only used
+when nothing observes the parameter, values pre-clamped) but, as measured, not shown to be faster; keep it only if
+the developer values the 1.09x at 1000 parameters. The larger win for dependents is Test B's native vectorisation (3-4x
+on qens) or Test C.
+
+## Scipy-direct engine (`ScipyFitter`, `ScipyMultiFitter`): see the table appended after its A/B run.

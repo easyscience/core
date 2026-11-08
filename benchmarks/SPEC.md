@@ -124,3 +124,15 @@ Covariance propagation (follow-up), bumps and DFO fast paths until the lmfit pat
 The DFO error-scale suspicion; whether lmfit's per-evaluation overhead hides the write savings at small parameter counts.
 
 Resolved since drafting (details in `benchmarks/RESULTS.md`): `EasyBase.__init__` costs 94 us against 261 us for a 1000-element `DescriptorArray` (36%), and its cost grows linearly with the number of live objects because `generate_unique_name` scans the whole registry; `sympy` 1.14.0, `pybind11` 3.1.0, `Cython` 3.3.1 and GCC 16.2.1 are installed (`fast-spike-env`).
+
+## 13. Further backends to explore (user request, 2026-11-08, after the scipy-direct result)
+
+The scipy-direct measurement (4-8x faster than lmfit at equal chi2) shows that the optimizer driver, not the model or the
+parameter writes, dominates a native-model fit. Candidates, each its own plan with the same equality gate and noise band:
+- **F: iminuit / Minuit2** (C++). Different algorithm (MIGRAD/HESSE); errors are Hessian-based, so parity with lmfit's
+  Jacobian-based stderr must be tested, not assumed.
+- **G: Bumps/DREAM** with the native-vector path (bumps is already an EasyScience minimizer; DREAM is the sampler path).
+- **H: sampling/inference packages** (PyMC, Dynesty): different problem class (posteriors, not point estimates); compare
+  time per effective sample, not time per fit. Needs its own success criterion before any code.
+Note: `scipy.optimize.least_squares(method='lm')` is MINPACK (Fortran); Scipp is not involved in the optimizer call.
+Whether any of these packages is installed in the pixi environments has not been checked.
