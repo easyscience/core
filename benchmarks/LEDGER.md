@@ -58,3 +58,7 @@ Plan executed natively on branch `perf-bottleneck-survey`. Standing rule: no com
 - Test B: Finding: calc_covar=False is a no-op for lmfit leastsq; scipy least_squares is 4-8x faster than lmfit at equal chi2 — candidate next lever (needs stderr parity check).
 - Test B: Ruling: the measurement-only stub of lmfit's uncertainty step lives in lmfit_overhead.py, never in src/ — cost if wrong: none.
 - Unexplained edit (earlier): did not recur; tests rerun clean (1119 passed unit, 102 passed fast+benchmarks).
+- Test X: Ruling: smallest adapter — LegacyFastLMFit + LegacyFastFitter/LegacyFastMultiFitter in one module (_fast/legacy_adapter.py); eligibility = every free parameter independent and unobserved, else the stock engine runs and one info line (logger easyscience.fitting.fast) names the reason — cost if wrong: info level is hidden at the default log level.
+- Test X: Ruling: setter bypass (`_scalar.value = v`) kept: safe exactly when no observers and value pre-clamped (user: do it if safe and faster; reasoning in the module docstring); "faster" is pending the A/B in RESULTS.md — if inside the noise band it is reported as such.
+- Test X: Finding: Fitter.fit rebuilds the minimizer after the fit, so the fast-path flag is reported to the fitter (`used_fast_path`) through a callback, not read from the minimizer.
+- Test X: tests: tests/unit/fast/test_legacy_adapter.py (4) + runner equality/decision tests (5); suite 126 passed, 4 deselected.

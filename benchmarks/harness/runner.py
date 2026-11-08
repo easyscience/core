@@ -43,7 +43,7 @@ def _canonical_p(workload, first) -> list[float]:
     return [float(first.p['p' + q.unique_name]) for q in ordered]
 
 
-def _fit_once(name: str, fast: bool = False) -> tuple[float, dict]:
+def _fit_once(name: str, fast: bool = False, legacy_fast: bool = False) -> tuple[float, dict]:
     """
     Build the workload fresh and time only the fit call.
 
@@ -51,12 +51,31 @@ def _fit_once(name: str, fast: bool = False) -> tuple[float, dict]:
     earlier repeat would slow later repeats and bias any A/B ratio. The number of live objects at
     the start is returned in the result as ``registry_at_start``.
 
-    With ``fast=True`` the workload's native model is fitted with ``FastFitter``.
+    With ``fast=True`` the workload's native model is fitted with ``FastFitter``; with
+    ``legacy_fast=True`` the legacy model with ``LegacyFastFitter``.
     """
     gc.collect()
     live = len(global_object.registry)
     workload = WORKLOADS[name]()
-    if fast:
+    if legacy_fast:
+        from easyscience._fast.legacy_adapter import LegacyFastFitter
+        from easyscience._fast.legacy_adapter import LegacyFastMultiFitter
+
+        if workload.multi:
+            fitter = LegacyFastMultiFitter(workload.obj, workload.fit_function)
+            start = time.perf_counter()
+            results = fitter.fit(x=workload.x, y=workload.y, weights=workload.weights)
+            elapsed = time.perf_counter() - start
+            first = results[0]
+            chi2 = float(sum(r.chi2 for r in results))
+        else:
+            fitter = LegacyFastFitter(workload.obj, workload.fit_function)
+            start = time.perf_counter()
+            first = fitter.fit(workload.x, workload.y, weights=workload.weights)
+            elapsed = time.perf_counter() - start
+            chi2 = float(first.chi2)
+        used_fast_path = fitter.used_fast_path
+    elif fast:
         if workload.native_fit_function is None:
             raise ValueError(f'workload {name} has no native model for the fast path')
         from easyscience._fast.fast_fitter import FastFitter
@@ -98,6 +117,7 @@ def _fit_once(name: str, fast: bool = False) -> tuple[float, dict]:
         'chi2': chi2,
         'n_evaluations': int(first.n_evaluations),
         'registry_at_start': live,
+        'used_fast_path': locals().get('used_fast_path'),
     }
     return elapsed, result
 
@@ -112,7 +132,9 @@ def _git_sha(path: Path) -> str:
         return 'unknown'
 
 
-def run_workload(name: str, repeats: int = 7, fast: bool = False) -> dict:
+def run_workload(
+    name: str, repeats: int = 7, fast: bool = False, legacy_fast: bool = False
+) -> dict:
     """
     Time ``repeats`` fits of workload ``name``.
 
@@ -139,7 +161,7 @@ def run_workload(name: str, repeats: int = 7, fast: bool = False) -> dict:
     """
     times, first, live = [], None, []
     for _ in range(repeats):
-        elapsed, result = _fit_once(name, fast)
+        elapsed, result = _fit_once(name, fast, legacy_fast)
         times.append(elapsed)
         live.append(result['registry_at_start'])
         if first is None:
@@ -159,6 +181,8 @@ def run_workload(name: str, repeats: int = 7, fast: bool = False) -> dict:
         'result': {k: first[k] for k in ('p', 'chi2', 'n_evaluations')},
         'env': {
             'fast': fast,
+            'legacy_fast': legacy_fast,
+            'used_fast_path': first['used_fast_path'],
             'python': platform.python_version(),
             'numpy': np.__version__,
             'scipp': scipp.__version__,
@@ -174,8 +198,9 @@ def main() -> None:
     parser.add_argument('--repeats', type=int, default=7)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--fast', action='store_true', help='fit the native model with FastFitter')
+    parser.add_argument('--legacy-fast', action='store_true', help='fit the legacy model with LegacyFastFitter')
     args = parser.parse_args()
-    args.out.write_text(json.dumps(run_workload(args.name, args.repeats, args.fast), indent=2))
+    args.out.write_text(json.dumps(run_workload(args.name, args.repeats, args.fast, args.legacy_fast), indent=2))
 
 
 if __name__ == '__main__':

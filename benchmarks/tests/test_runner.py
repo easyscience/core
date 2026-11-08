@@ -61,3 +61,16 @@ def test_fast_run_rejected_without_native_function():
 
     with pytest.raises(ValueError, match='native'):
         run_workload('dependent-10x100', repeats=1, fast=True)
+
+
+@pytest.mark.parametrize(
+    'name,expected',
+    [('synthetic-10', True), ('quadratic', True), ('multi-4', True), ('dependent-10x100', False), ('qens-10', False)],
+)
+def test_legacy_fast_run_equals_stock_and_reports_decision(name, expected):
+    from benchmarks.harness.compare import compare_results
+
+    stock = run_workload(name, repeats=1)
+    fast = run_workload(name, repeats=1, legacy_fast=True)
+    compare_results(stock, fast)
+    assert fast['env']['used_fast_path'] is expected
