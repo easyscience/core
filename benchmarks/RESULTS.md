@@ -402,3 +402,12 @@ Rerun on wall power, `performance` profile, process pinned to N CPUs, thread use
 - Whole fits: exact threaded 2.4x-3.6x, equal results; fast-math forms fail the equality gate at 99 parameters; serial compiled about 1.0x.
 - Not run: two fit cells (stopped by the developer); the lmfit leg is partial. Recommendation: opt-in threaded exact kernels for
   large models only; no single-thread kernels, no fast-math.
+
+## Tests F and G: iminuit and BUMPS (summary; tables in `PLAN-test-fg.md`)
+
+One CPU pinned, AC power, three repeats. All engines equal to stock lmfit (chi2 1e-4, values 1e-3).
+- iminuit never beats the scipy engine (0.08x-1.0x of it); analytic gradients do not help (0.28x at 100 parameters, 0.12x at 1000):
+  the cost is MIGRAD's quasi-Newton iterations, not model evaluations.
+- BUMPS fits with the native-vector function: identical results and evaluation counts, speed-up within noise (1.1x-1.24x at 100-1000
+  parameters). BUMPS `lm` is 3x-5x slower than the scipy engine because of its Python QR step.
+- DREAM: 1.35x on a 10-parameter model, none on 3-parameter models; engine-level only (public `Sampler` unchanged).

@@ -65,6 +65,7 @@ cython = "*"
 sympy = ">=1.14.0,<2"
 pybind11 = ">=3.1.0,<4"
 numba = ">=0.68.1,<0.69"
+iminuit = ">=2.30,<3"
 
 ##############
 # ENVIRONMENTS
