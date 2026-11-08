@@ -9,6 +9,8 @@ from easyscience._fast.sympy_dependency import UnsafeExpression
 from easyscience._fast.sympy_dependency import compile_ast_values
 from easyscience._fast.sympy_dependency import compile_sympy_values
 from easyscience._fast.sympy_dependency import gate
+from easyscience._fast.sympy_dependency import register_function
+from easyscience._fast.sympy_dependency import unregister_function
 
 NAMES = ('a', 'b', 'x', 'temperature')
 
@@ -99,3 +101,46 @@ def test_injected_name_never_executes(tmp_path):
     with pytest.raises(UnsafeExpression):
         compile_ast_values('1', [f'x): open({str(marker)!r}, "w") #'])
     assert not marker.exists()
+
+
+# --- custom functions and constants (developer requirement: users must be able to define and use custom functions) ---
+@pytest.fixture
+def custom():
+    register_function('lorentz', lambda x, w: w / (np.pi * (x**2 + w**2)))
+    register_function('twice', lambda x: 2 * x)
+    yield
+    unregister_function('lorentz')
+    unregister_function('twice')
+
+
+@pytest.mark.parametrize('compile_values', [compile_sympy_values, compile_ast_values])
+def test_registered_function_is_compiled_with_any_positional_arity(custom, compile_values):
+    f = compile_values('twice(a) + lorentz(x, 0.5)', ('a', 'x'))
+    assert f(1.5, 0.3) == pytest.approx(3.0 + 0.5 / (np.pi * (0.09 + 0.25)))
+
+
+@pytest.mark.parametrize('compile_values', [compile_sympy_values, compile_ast_values])
+def test_pi_and_e_are_available(compile_values):
+    assert compile_values('pi * a + e', ('a',))(2.0) == pytest.approx(2 * np.pi + np.e)
+
+
+def test_unregistered_or_misused_custom_names_are_refused(custom):
+    for bad in ('nothing(a)', 'lorentz', 'lorentz()', 'lorentz(*a)', 'lorentz(x=1)', 'twice(a)(1)'):
+        with pytest.raises(UnsafeExpression):
+            gate(bad, NAMES)
+    unregister_function('twice')
+    with pytest.raises(UnsafeExpression):
+        gate('twice(a)', NAMES)
+
+
+def test_registration_validates_name_and_callable():
+    for name in ('sqrt', 'pi', '_f', 'a b', 'x):', ''):
+        with pytest.raises(UnsafeExpression):
+            register_function(name, abs)
+    with pytest.raises(UnsafeExpression):
+        register_function('fine', 'not callable')
+
+
+def test_a_variable_cannot_shadow_a_registered_function(custom):
+    with pytest.raises(UnsafeExpression):
+        gate('a', ['a', 'twice'])

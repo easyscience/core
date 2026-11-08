@@ -6,8 +6,8 @@ Compile a dependency expression (``'2 * a + b'``) into a plain function of float
 
 Why a gate: ``sympy.parse_expr`` and ``eval`` execute the string, and SymPy documents ``parse_expr`` as unsafe for
 untrusted input, so handing it a raw expression would be *worse* than asteval's sandbox. ``gate`` parses with ``ast`` first and
-accepts only: numeric constants, names from the dependency map, ``+ - * / ** %``, unary ``+ -``, and one-argument calls
-of a fixed function table. Everything else (attributes, subscripts, lambdas, comprehensions, f-strings, comparisons and
+accepts only: numeric constants, ``pi`` and ``e``, names from the dependency map, ``+ - * / ** %``, unary ``+ -``, one-argument
+calls of a fixed function table, and calls of functions registered with ``register_function``. Everything else (attributes, subscripts, lambdas, comprehensions, f-strings, comparisons and
 conditionals, names starting with an underscore, unknown names, keyword or starred arguments) raises ``UnsafeExpression``,
 and the caller falls back to asteval, which stays the reference semantics.
 
@@ -36,6 +36,35 @@ _NUMPY_FUNCTIONS = {
     'arcsin': np.arcsin, 'arccos': np.arccos, 'arctan': np.arctan, 'sinh': np.sinh, 'cosh': np.cosh,
     'tanh': np.tanh, 'abs': abs,
 }
+_CONSTANTS = {'pi': float(np.pi), 'e': float(np.e)}
+_USER_FUNCTIONS: dict[str, Callable[..., float]] = {}
+
+
+def register_function(name: str, function: Callable[..., float]) -> None:
+    """
+    Make a custom function callable from dependency expressions on the compiled path.
+
+    The callable is supplied from Python code, so it is as trusted as the code that registers it; the expression
+    string can only name it and pass numeric arguments (any number of positional ones). The stock
+    ``Parameter.make_dependent_on`` cannot express custom functions (its dependency map holds descriptors only), so a
+    dependent that uses one is only accelerated, never produced, by this module.
+
+    Raises
+    ------
+    UnsafeExpression
+        If ``name`` is not a plain identifier, shadows a built-in function or constant, or ``function`` is not callable.
+    """
+    if not callable(function):
+        raise UnsafeExpression('a registered function must be callable')
+    _check_identifier(name, taken=set(_NUMPY_FUNCTIONS) | set(_CONSTANTS))
+    _USER_FUNCTIONS[name] = function
+
+
+def unregister_function(name: str) -> None:
+    """Remove a registered custom function (no error if absent)."""
+    _USER_FUNCTIONS.pop(name, None)
+
+
 _BINARY = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod)
 _UNARY = (ast.USub, ast.UAdd)
 
@@ -85,21 +114,24 @@ def gate(expression: str, names: Sequence[str]) -> ast.Expression:
     return tree
 
 
+def _check_identifier(name: object, taken: set[str]) -> None:
+    if (
+        not isinstance(name, str)
+        or not name.isascii()
+        or not name.isidentifier()
+        or keyword.iskeyword(name)
+        or name.startswith('_')
+        or name in taken
+    ):
+        raise UnsafeExpression(f'invalid symbol name {name!r}')
+
+
 def _check_names(names: Sequence[str]) -> None:
     """Names are dependency-map keys, i.e. user input: plain, unique ASCII identifiers only, never code."""
-    seen = set()
+    taken = set(_NUMPY_FUNCTIONS) | set(_CONSTANTS) | set(_USER_FUNCTIONS)
     for name in names:
-        if (
-            not isinstance(name, str)
-            or not name.isascii()
-            or not name.isidentifier()
-            or keyword.iskeyword(name)
-            or name.startswith('_')
-            or name in _NUMPY_FUNCTIONS
-            or name in seen
-        ):
-            raise UnsafeExpression(f'invalid symbol name {name!r}')
-        seen.add(name)
+        _check_identifier(name, taken)
+        taken.add(name)
 
 
 def _check(node: ast.AST, names: set[str], is_call_function: bool) -> None:
@@ -123,13 +155,16 @@ def _check(node: ast.AST, names: set[str], is_call_function: bool) -> None:
         return
     if isinstance(node, ast.Name):
         # a function-table name is only valid as the callee of a Call, never as a value
-        if node.id.startswith('_') or not (node.id in names or (is_call_function and node.id in _NUMPY_FUNCTIONS)):
+        callee = is_call_function and (node.id in _NUMPY_FUNCTIONS or node.id in _USER_FUNCTIONS)
+        if node.id.startswith('_') or not (node.id in names or node.id in _CONSTANTS or callee):
             raise UnsafeExpression(f'name {node.id!r} is not allowed')
         return
     if isinstance(node, ast.Call):
-        func_ok = isinstance(node.func, ast.Name) and node.func.id in _NUMPY_FUNCTIONS
-        if not func_ok or node.keywords or len(node.args) != 1 or isinstance(node.args[0], ast.Starred):
-            raise UnsafeExpression('only one-argument calls of the function table are allowed')
+        name = node.func.id if isinstance(node.func, ast.Name) else None
+        one_argument = name in _NUMPY_FUNCTIONS and len(node.args) == 1
+        custom = name in _USER_FUNCTIONS and len(node.args) >= 1
+        if not (one_argument or custom) or node.keywords or any(isinstance(a, ast.Starred) for a in node.args):
+            raise UnsafeExpression('only positional calls of the function table or registered functions are allowed')
         return
     raise UnsafeExpression(f'{type(node).__name__} is not allowed')
 
@@ -153,7 +188,7 @@ def compile_ast_values(expression: str, names: Sequence[str]) -> Callable[..., f
         body=tree.body,
     )
     module = ast.fix_missing_locations(ast.Expression(body=function))
-    return eval(compile(module, '<dependency>', 'eval'), {'__builtins__': {}, **_NUMPY_FUNCTIONS})  # noqa: S307  # gated tree only
+    return eval(compile(module, '<dependency>', 'eval'), {'__builtins__': {}, **_NUMPY_FUNCTIONS, **_CONSTANTS, **_USER_FUNCTIONS})  # noqa: S307  # gated tree only
 
 
 def compile_sympy_values(expression: str, names: Sequence[str]) -> Callable[..., float]:
@@ -168,7 +203,9 @@ def compile_sympy_values(expression: str, names: Sequence[str]) -> Callable[...,
     }
     tree = gate(expression, names)
     symbols = {name: sympy.Symbol(name) for name in names}
+    custom = {name: sympy.Function(name) for name in _USER_FUNCTIONS}
+    constants = {'pi': sympy.pi, 'e': sympy.E}
     # parse_expr wraps numbers in Integer/Float/Rational calls, so those names must exist in its globals
     parse_globals = {'__builtins__': {}, 'Integer': sympy.Integer, 'Float': sympy.Float, 'Rational': sympy.Rational}
-    parsed = parse_expr(ast.unparse(tree.body), local_dict={**functions, **symbols}, global_dict=parse_globals)
-    return sympy.lambdify(list(symbols.values()), parsed, modules='numpy')
+    parsed = parse_expr(ast.unparse(tree.body), local_dict={**functions, **constants, **custom, **symbols}, global_dict=parse_globals)
+    return sympy.lambdify(list(symbols.values()), parsed, modules=[dict(_USER_FUNCTIONS), 'numpy'])
