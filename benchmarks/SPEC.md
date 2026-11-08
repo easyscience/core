@@ -136,3 +136,32 @@ parameter writes, dominates a native-model fit. Candidates, each its own plan wi
   time per effective sample, not time per fit. Needs its own success criterion before any code.
 Note: `scipy.optimize.least_squares(method='lm')` is MINPACK (Fortran); Scipp is not involved in the optimizer call.
 Whether any of these packages is installed in the pixi environments has not been checked.
+
+### 13.1 Test F design (iminuit / Minuit2), deferred by the developer on 2026-11-08
+
+Status: not started; nothing installed or checked yet (`iminuit` in a pixi environment is unverified).
+
+**Question.** Does Minuit2 (C++) fit a native model faster than the scipy-direct engine at an acceptable accuracy of the
+result and of the errors?
+
+**Success criterion (to confirm before any code).** On the workloads where scipy-direct is the reference (synthetic-100,
+synthetic-1000, qens-10, qens-40, multi-4), `chi2` agrees with `develop` to rtol 1e-4, fitted values to rtol 1e-4, and the
+median time is lower than scipy-direct's by more than the A/A noise band (0.94-1.08). Errors are reported separately.
+
+**Design.**
+1. Engine `IminuitLeastSquares` next to `ScipyLeastSquares` in `_fast/`, same `FastLMFit` snapshot (flat vector, mins/maxs/free),
+   same `FitResults` fields. Tests first, mirroring `test_scipy_engine.py`.
+2. Cost function: `iminuit.cost.LeastSquares` is not usable (it takes y errors, not our weights and model signature); use a
+   plain callable returning `sum(((model - y) * weights)**2)` with `errordef=1`. Check the vectorised-gradient option is not
+   needed first: Minuit uses numerical derivatives of a scalar, which scales worse than least-squares Jacobians for many
+   parameters, so expect it to lose at 100+ parameters and to be competitive only at few.
+3. Bounds: Minuit maps limits with a sin transform; fixed parameters via `fixed`. Compare the path with the `lm` result.
+4. Errors: MIGRAD gives Hessian errors (`m.errors`), HESSE refines them, MINOS gives asymmetric ones. Compare each with
+   lmfit's `sqrt(diag(inv(J^T J) * chi2/(N-n)))` and with the scipy engine's, on a well-conditioned and a correlated problem.
+   Record which convention lmfit's stderr matches; do not assume.
+5. Report: time per fit, n_evaluations (Minuit counts function calls; Jacobian-based engines count differently), errors,
+   and the parameter count at which the ranking changes.
+6. Race and fallback behaviour as for the other engines (two fitters in threads; progress callback refused or supported).
+
+**Risks to state in the result.** Different algorithm: a multi-minimum problem may end elsewhere. Errors are not Jacobian
+based. `iminuit` is a new dependency; it would live in `fast-spike` only until a decision is made (ADR).
