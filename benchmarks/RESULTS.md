@@ -353,3 +353,13 @@ Supersedes the Test X rows for these workloads, which were fallbacks to the stoc
 **Derivatives / variance** (`compile_variance`): see `PLAN-test-c.md` item 7: exact first-order variance 2.59e-6 against stock 2.38e-5
 for the QENS width expression (stock ignores that `D` and `Q**2` appear twice); 300 ms compile once, 1.8 us per call.
 A unit test shows the same effect on `a*b + a` (exact 4.0, stock 2.5).
+
+**A/B rerun after the plan generalisation** (chains, conditionals, shared units, plan-time verification; same settings, same gate,
+all four passed it). Timings are within run-to-run variation of the first table; the plan-time check adds no visible cost.
+
+| workload | base (s) | head (s) | speed-up | before | verdict |
+|---|---|---|---|---|---|
+| dependent-10x100 | 0.1505 | 0.0427 | 3.53x | 3.55x | head faster |
+| dependent-100x1000 | 4.9917 | 1.3129 | 3.80x | 3.91x | head faster |
+| qens-10 | 0.1790 | 0.0538 | 3.33x | 3.24x | head faster |
+| qens-40 | 1.4369 | 0.5410 | 2.66x | 2.76x | head faster |
