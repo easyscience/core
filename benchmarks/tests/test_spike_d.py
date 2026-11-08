@@ -103,3 +103,33 @@ def test_model_call_handles_single_and_multi_dataset_workloads():
     first, second = run_d.model_call(multi, p0)()
     np.testing.assert_array_equal(first, [3.0])
     np.testing.assert_array_equal(second, [6.0])
+
+
+def test_reliability_flag_rejects_a_wide_spread():
+    assert run_d.is_reliable(1.0, 0.1)
+    assert not run_d.is_reliable(1.0, 0.5)
+
+
+def test_time_call_full_reports_cpu_use_and_reliability_keys():
+    result = run_d.time_call_full(lambda: sum(range(10_000)), budget=0.05)
+    assert set(result) == {'median_s', 'spread_s', 'reliable', 'cpu_per_wall'}
+    assert result['median_s'] > 0 and result['cpu_per_wall'] > 0
+
+
+def test_actual_threads_follows_the_configured_count_for_parallel_forms_and_is_one_for_serial_ones():
+    assert forms.actual_threads('numpy_loop') == 1
+    assert forms.actual_threads('cython_exact') == 1
+    assert forms.actual_threads('scipp_vectorised') is None
+    assert forms.actual_threads('cython_exact_openmp') >= 1
+    assert forms.actual_threads('numba_fastmath_parallel') >= 1
+
+
+def test_system_snapshot_has_the_expected_keys():
+    assert set(run_d.system_snapshot()) == {'governor', 'mean_mhz', 'n_cpus', 'load_1min'}
+
+
+def test_cpus_for_uses_one_cpu_per_core_first_then_siblings():
+    assert run_d.cpus_for(1, 12) == {0}
+    assert run_d.cpus_for(6, 12) == {0, 2, 4, 6, 8, 10}
+    assert run_d.cpus_for(12, 12) == set(range(12))
+    assert run_d.cpus_for(99, 12) == set(range(12))

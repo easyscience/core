@@ -392,14 +392,13 @@ Not a clear gain over `LegacyFastFitter` there; use it where the parameter count
 `develop` in the tested sequences. Fit timings: only qens-10 separates (1.29x), the others are indistinguishable within a noisy
 run. No `FastParameter` class is justified by the profile; the fix is one function in `global_object/`.
 
-## Test D: compiled model functions (summary; details and tables in `PLAN-test-d.md`)
+## Test D: compiled model functions (summary; tables in `PLAN-test-d.md`; the earlier same-day summary is superseded)
 
-Partial, one run per cell, 5-minute total budget. Gaussian-sum model, nine forms (NumPy, Scipp ops, `scipp.elemwise_func`, Cython
-exact and fast-math, numba fast-math, threaded variants).
-- Step-0 gate (share of a fit in the model call, Amdahl cap): QENS 1.5x-2.2x, small models ~1.0x, `synthetic-100` 1.1x-1.5x.
-- One thread: compiled code is ~1.0x NumPy in most cells, 2.2x only with <= 11 Gaussians and >= 10^5 points; fast-math is not
-  faster than exact. Criterion 1 not met.
-- 12 threads: 4x-12x over one-thread NumPy at large cells, efficiency 0.34-0.60; slower than NumPy at N <= 10^4.
-- Whole fits (two cells complete): threaded forms 1.3x-2.3x at equal results, serial compiled ~1.0x.
-- Recommendation: not worth it at QENS sizes (~1.2x at best); worth it only for large-N models, which users can already provide
-  as native models. Defect found in my own tooling: scipy's `lm` `nfev` excludes Jacobian calls (see plan).
+Rerun on wall power, `performance` profile, process pinned to N CPUs, thread use measured (`cpu_per_wall`). One run per cell.
+- Step-0 gate (Amdahl cap): QENS 1.5x-2.2x passes; small models 1.0x and `synthetic-100` 1.1x-1.2x do not.
+- One thread: compiled code about 1.0x NumPy (>= 2x in one cell only, K = 1, N = 10^5); fast-math not faster than exact; Scipp
+  slower than NumPy on one thread. Criterion 1 not met. (The earlier "one-thread" Scipp numbers were multithreaded.)
+- Threads: 4.7x-6.3x scaling on 6-12 threads at large cells (6 cores), 4x-13x over one-thread NumPy; Scipp's own pool scales poorly.
+- Whole fits: exact threaded 2.4x-3.6x, equal results; fast-math forms fail the equality gate at 99 parameters; serial compiled about 1.0x.
+- Not run: two fit cells (stopped by the developer); the lmfit leg is partial. Recommendation: opt-in threaded exact kernels for
+  large models only; no single-thread kernels, no fast-math.

@@ -1,6 +1,7 @@
 """
 Test D measurements (``PLAN-test-d.md``, revision 2). Every row is appended to the output file as soon as it exists.
 
+    python -m benchmarks.spikes.d_compiled.run_d probe  out.jsonl --threads 6   # which forms really use how many threads
     python -m benchmarks.spikes.d_compiled.run_d share  out.jsonl            # step 0, the gate
     python -m benchmarks.spikes.d_compiled.run_d eval   out.jsonl --threads 1
     python -m benchmarks.spikes.d_compiled.run_d eval   out.jsonl --threads 12
@@ -24,7 +25,7 @@ K_VALUES, N_VALUES = (1, 11, 33, 333), (1_000, 10_000, 100_000, 1_000_000)
 SIGMA = 0.02
 WIDTH_FACTOR = 0.15  # width = 0.15 / K with centres spaced 1 / K: neighbours barely overlap
 FIT_CELLS = ((11, 10_000), (11, 100_000), (33, 10_000), (33, 100_000), (333, 10_000))  # N >= 10 x parameters
-FIT_BUDGET_S = 60.0  # a fit whose estimated time is above this is skipped, not run
+FIT_BUDGET_S = float('inf')  # no limit (developer's decision); the estimate is still written to every row so a long run is visible
 NFEV_PER_PARAMETER = 40  # max_nfev = 40 * (n_params + 1); scipy's lm default would be 100 * n * (n + 1)
 SHARE_WORKLOADS = ('quadratic', 'gaussian', 'qens-10', 'qens-40', 'synthetic-100')
 LMFIT_CELLS = ((33, 10_000), (11, 100_000))
@@ -73,16 +74,54 @@ def check_equal(reference: dict, row: dict, rtol_chi2: float = 1e-6, rtol_p: flo
     return None
 
 
-def time_call(function, *args, budget: float = 0.3, max_repeats: int = 15) -> tuple[float, float]:
-    """Median and spread (max - min) of ``function(*args)`` after one warm-up call (which also triggers JIT compilation)."""
+MAX_RELATIVE_SPREAD = 0.25  # a timing whose (max - min) / median is larger is flagged unreliable and not interpreted
+
+
+def is_reliable(median: float, spread: float) -> bool:
+    return spread <= MAX_RELATIVE_SPREAD * median
+
+
+def time_call_full(function, *args, budget: float = 0.3, max_repeats: int = 15) -> dict:
+    """
+    Time ``function(*args)`` after one warm-up call (which also triggers JIT compilation).
+
+    Returns ``median_s``, ``spread_s`` (max - min), ``reliable`` and ``cpu_per_wall``: process CPU time over wall time during the
+    timed calls, i.e. how many threads were really busy (about 1 for single-threaded code, about the thread count when parallel).
+    """
     function(*args)
     times = []
-    start = time.perf_counter()
+    start, cpu_start = time.perf_counter(), time.process_time()
     while len(times) < max_repeats and (time.perf_counter() - start < budget or len(times) < 3):
         t = time.perf_counter()
         function(*args)
         times.append(time.perf_counter() - t)
-    return statistics.median(times), max(times) - min(times)
+    wall, cpu = time.perf_counter() - start, time.process_time() - cpu_start
+    median, spread = statistics.median(times), max(times) - min(times)
+    return dict(median_s=median, spread_s=spread, reliable=is_reliable(median, spread), cpu_per_wall=cpu / wall)
+
+
+def time_call(function, *args, budget: float = 0.3, max_repeats: int = 15) -> tuple[float, float]:
+    """Median and spread of ``function(*args)``; see ``time_call_full``."""
+    result = time_call_full(function, *args, budget=budget, max_repeats=max_repeats)
+    return result['median_s'], result['spread_s']
+
+
+def system_snapshot() -> dict:
+    """CPU governor and mean current frequency (MHz) from sysfs, to show whether power state could have moved the timings."""
+    base = '/sys/devices/system/cpu'
+    freqs = []
+    for entry in sorted(os.listdir(base)):
+        if entry.startswith('cpu') and entry[3:].isdigit():
+            try:
+                freqs.append(int(open(f'{base}/{entry}/cpufreq/scaling_cur_freq').read()) / 1000)
+            except OSError:
+                pass
+    try:
+        governor = open(f'{base}/cpu0/cpufreq/scaling_governor').read().strip()
+    except OSError:
+        governor = None
+    return dict(governor=governor, mean_mhz=statistics.mean(freqs) if freqs else None, n_cpus=os.cpu_count(),
+                load_1min=os.getloadavg()[0])
 
 
 def emit(out: str, row: dict) -> None:
@@ -96,6 +135,18 @@ def model_call(workload, p0: np.ndarray):
     if workload.multi:
         return lambda: [f(x, p0) for f, x in zip(workload.native_fit_function, workload.x)]
     return lambda: workload.native_fit_function(workload.x, p0)
+
+
+def run_probe(out: str, threads: int | None) -> None:
+    """Step 1: which forms really use how many threads (configured count and measured cpu_per_wall) on one mid-size cell."""
+    from benchmarks.spikes.d_compiled.forms import FORMS, actual_threads
+
+    emit(out, dict(mode='system', threads_requested=threads, **system_snapshot()))
+    k, n = 33, 100_000
+    x, p = np.linspace(0.0, 1.0, n), truth(k)
+    for name, function in FORMS.items():
+        timing = time_call_full(function, x, p, budget=0.5)
+        emit(out, dict(mode='probe', threads_requested=threads, threads_actual=actual_threads(name), k=k, n=n, form=name, **timing))
 
 
 def run_share(out: str) -> None:
@@ -120,7 +171,9 @@ def run_share(out: str) -> None:
 
 
 def run_eval(out: str, threads: int | None) -> None:
-    from benchmarks.spikes.d_compiled.forms import FORMS
+    from benchmarks.spikes.d_compiled.forms import FORMS, actual_threads
+
+    emit(out, dict(mode='system', threads_requested=threads, **system_snapshot()))
 
     for k in K_VALUES:
         p = truth(k)
@@ -128,8 +181,9 @@ def run_eval(out: str, threads: int | None) -> None:
             x = np.linspace(0.0, 1.0, n)
             for name, function in FORMS.items():
                 if applicable(name, k, n):
-                    median, spread = time_call(function, x, p)
-                    emit(out, dict(mode='eval', threads=threads, k=k, n=n, form=name, median_s=median, spread_s=spread))
+                    timing = time_call_full(function, x, p)
+                    emit(out, dict(mode='eval', threads_requested=threads, threads_actual=actual_threads(name), k=k, n=n,
+                                   form=name, **timing))
 
 
 def _data(k: int, n: int):
@@ -170,6 +224,7 @@ def run_fit(out: str) -> None:
             if estimate > FIT_BUDGET_S:
                 emit(out, {**cell, 'form': name, 'skipped': f'estimated {estimate:.0f} s > budget {FIT_BUDGET_S:.0f} s'})
                 continue
+            print(f'{cell["k"]=} {cell["n"]=} {name}: upper-bound estimate {estimate:.0f} s', flush=True)
             row = pilot if name == PILOT else _fit(FORMS[name], x, y, start)
             if reference is None:
                 reference = {**row, 'name': name}  # first form that ran (numpy_loop unless it was over budget)
@@ -205,15 +260,32 @@ def run_lmfit(out: str) -> None:
             emit(out, {**cell, 'reference': reference['name'], 'unequal': check_equal(reference, row), **row})
 
 
+def cpus_for(threads: int, n_cpus: int | None = None) -> set[int]:
+    """
+    Logical CPUs to pin the process to: one per physical core first, then their hyper-threading siblings.
+
+    Assumes the usual Linux numbering where siblings are adjacent (0 and 1 share a core), true on the development machine
+    (checked with ``lscpu -e``). Scipp's thread pool, OpenMP and numba all follow the process's CPU mask.
+    """
+    n_cpus = n_cpus or os.cpu_count()
+    order = list(range(0, n_cpus, 2)) + list(range(1, n_cpus, 2))
+    return set(order[: max(1, min(threads, n_cpus))])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['share', 'eval', 'fit', 'lmfit'])
+    parser.add_argument('mode', choices=['probe', 'share', 'eval', 'fit', 'lmfit'])
     parser.add_argument('out')
     parser.add_argument('--threads', type=int, default=None, help='OpenMP / numba threads (default: all cores)')
     args = parser.parse_args()
     if args.threads is not None:  # must be set before numba / the OpenMP kernels start
         os.environ['OMP_NUM_THREADS'] = os.environ['NUMBA_NUM_THREADS'] = str(args.threads)
-    if args.mode == 'share':
+        os.sched_setaffinity(0, cpus_for(args.threads))  # Scipp has its own pool that ignores the variables above
+    if args.mode in ('share', 'fit', 'lmfit'):
+        emit(args.out, dict(mode='system', threads_requested=args.threads, **system_snapshot()))
+    if args.mode == 'probe':
+        run_probe(args.out, args.threads)
+    elif args.mode == 'share':
         run_share(args.out)
     elif args.mode == 'eval':
         run_eval(args.out, args.threads)

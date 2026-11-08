@@ -68,81 +68,88 @@ recorded in `LEDGER.md`; cost if wrong: no C++ data point.
   One model family is not a general result.
 - Single machine (12 cores); `-march=native` builds are not portable.
 
-## Results (2026-11-08, revision 2; partial)
+## Results (2026-11-08, rerun on wall power; supersedes the earlier partial results)
 
-Run conditions: one machine (12 cores), one run per cell, the developer's limit of 5 minutes in total for test and benchmark
-runs. `eval` at 1 and at 12 threads completed (131 rows each). `fit` was stopped by the developer (19 rows: cells (11, 10^4) and
-(11, 10^5) complete, (33, 10^4) only the NumPy reference, (33, 10^5) and (333, 10^4) not run). `lmfit` never ran (crash, see
-defects). Unit suite before the last code edits: 411 passed, 4 skipped. Raw rows: scratchpad `d2/*.jsonl` (not in the repo).
+**The earlier results of this day are superseded.** They were taken on battery power with the `powersave` profile, and their
+"one-thread" table let the Scipp forms use about 11 threads (OpenMP and numba were limited to one thread, Scipp's own pool was
+not). This rerun: AC power, `performance` power profile and governor, the whole process pinned to N logical CPUs with
+`os.sched_setaffinity` (one CPU per physical core first), every row records thread counts, `cpu_per_wall` (CPU time / wall
+time, measured about 1.0 / 6.0 / 11.3-11.9 for 1 / 6 / 12 threads) and a reliability flag (spread above 25% of the median).
+Raw rows: scratchpad `d4/*.jsonl` (not in the repo). One run per cell, one machine (Ryzen 5 PRO 5650U: 6 cores, 12 threads),
+about one CPU of background load (VS Code). The frequency snapshots written at the start of each run were taken while the
+machine was idle and say little about the clock during the run.
 
-### Step 0: share of a fit spent in the model call (gate: cap >= 1.5 on a real workload)
-Corrected for scipy's counting (see defects): scipy-engine calls = `nfev * (n_free + 1)`, an upper bound; lmfit counts all calls.
+Not run: `fit` cells (33, 10^5) and (333, 10^4), stopped by the developer after the third cell; the `lmfit` leg has only the
+two threaded forms (no exact build, no serial forms).
 
-| workload | n_free | engine | share | Amdahl cap |
-|---|---|---|---|---|
-| quadratic | 3 | scipy / lmfit | 0.01 / 0.01 | 1.01 / 1.01 |
-| gaussian | 3 | scipy / lmfit | 0.06 / 0.04 | 1.06 / 1.04 |
-| qens-10 | 13 | scipy / lmfit | 0.44 / 0.32 | 1.80 / 1.46 |
-| qens-40 | 43 | scipy / lmfit | 0.55 / 0.42 | 2.21 / 1.73 |
-| synthetic-100 (BLAS matrix product) | 100 | scipy / lmfit | 0.33 / 0.08 | 1.49 / 1.09 |
+### Step 0: share of a fit spent in the model call (gate: Amdahl cap >= 1.5 on a real workload)
+| workload | n_free | scipy engine share / cap | lmfit share / cap |
+|---|---|---|---|
+| quadratic | 3 | 0.01 / 1.01 | 0.00 / 1.00 |
+| gaussian | 3 | 0.06 / 1.06 | 0.03 / 1.03 |
+| qens-10 | 13 | 0.39 / 1.63 | 0.32 / 1.47 |
+| qens-40 | 43 | 0.54 / 2.16 | 0.48 / 1.91 |
+| synthetic-100 (BLAS) | 100 | 0.16 / 1.18 | 0.12 / 1.13 |
 
-**Gate: passes narrowly for the QENS workloads** (scipy engine 1.8x-2.2x, lmfit 1.5x-1.7x); the small models have no room.
-But a QENS dataset has ~160 points per Q (one model call is 0.36 ms for 10 Q, 1.5 ms for 40), and the one-thread evaluation
-table below shows compiled code gains only 1.0x-1.5x at N = 10^3 and threads lose at N <= 10^4. If the model call became 1.5x
-faster at share 0.55 the whole fit would gain 1 / (0.45 + 0.55 / 1.5) = 1.22x (arithmetic, not a measurement).
+**Gate: met for qens-10 and qens-40 with the scipy engine, and for qens-40 with lmfit (1.91); qens-10 with lmfit is just
+below (1.47). Not met for the small models and the BLAS workload.** (scipy engine calls = nfev x (n_free + 1), an upper bound.)
 
-### Model evaluation, one thread (speed-up over the NumPy loop; >1 faster)
-Selected cells; all 15 in `d2/eval_t1.jsonl`. Scipp forms: `scipp_vectorised` / `scipp_elemwise`.
+### Model evaluation, speed-up over the NumPy loop at the same pinning (`*` = timing flagged unreliable, so read with care)
+One thread (selected cells; all 15 in `d4/eval_t1.jsonl`):
 
-| K, N | Scipp ops / elemwise | cython exact | cython fast-math | numba fast-math |
-|---|---|---|---|---|
-| 1, 10^3 | 0.09 / 0.13 | 0.91 | 0.79 | 2.26 |
-| 1, 10^5 | 1.42 / 1.67 | 2.19 | 1.08 | 2.28 |
-| 11, 10^4 | 0.68 / 0.96 | 0.99 | 0.92 | 0.86 |
-| 11, 10^6 | 1.44 / 4.43 | 2.23 | 2.34 | 2.15 |
-| 33, 10^4 | 0.93 / 1.36 | 1.11 | 0.94 | 0.81 |
-| 33, 10^5 | 2.48 / 2.39 | 1.07 | 0.89 | 0.77 |
-| 333, 10^4 | 1.01 / 1.40 | 1.16 | 0.87 | 0.79 |
-| 333, 10^5 | - | 1.14 | 0.85 | 0.75 |
+| K, N | Scipp ops | Scipp elemwise | cython exact | cython fast-math | numba fast-math |
+|---|---|---|---|---|---|
+| 1, 10^5 | 0.67 | 0.69 | 2.14 | 1.04 | 2.17 |
+| 11, 10^4 | 0.54 | 0.48 | 0.97 | 0.91 | 0.86 |
+| 11, 10^6 | 0.73 | 0.73 | 1.37 | 1.29 | 1.22 |
+| 33, 10^4 | 0.61 | 0.53 | 1.08 | 0.91 | 0.78 |
+| 33, 10^6 | - | - | 1.44 | 1.24 | 1.05 |
+| 333, 10^4 | 0.65 | 0.57 | 1.16 | 0.85 | 0.78 |
+| 333, 10^5 | - | - | 1.14 | 0.84 | 0.76 |
 
-**Criterion 1 (>= 2x at one thread in cells with N >= 10^4 or K >= 33): not met.** 13 such cells: Cython exact reaches 2x in 3
-(K = 1 at 10^5 and 10^6, K = 11 at 10^6), numba in 3 (the same), Cython fast-math in 1. **The fast-math build is not faster
-than the exact build** (0.85-1.08x at most large cells), so the hypothesis that the exact-only build had handicapped compiled
-code is not supported by these data. Why the vectorised `exp` did not help was not investigated (the extension links
-`libmvec`; whether GCC vectorised this loop is unchecked). `scipp.elemwise_func` reaches 4.4x only at (11, 10^6).
+**Criterion 1 (>= 2x at one thread for N >= 10^4 or K >= 33): not met.** Cython exact and numba reach 2x in one cell
+(K = 1, N = 10^5); Cython fast-math in none. **The fast-math build is not faster than the exact build** (0.76-1.29x; slower in
+most cells), so the hypothesis that the exact-only build had handicapped compiled code is not supported. Scipp on one thread is
+slower than the NumPy loop in every cell (0.26-0.80x at N >= 10^4).
 
-### Model evaluation, 12 threads (speed-up over the one-thread NumPy loop; efficiency = own one-thread / 12-thread time / 12)
-Large cells (N >= 10^5 or K >= 33): Cython exact OpenMP 5.1x-12.0x, Cython fast-math OpenMP 3.7x-10.7x, numba parallel 3.9x-10.7x;
-efficiency typically 0.34-0.60. Small cells (K <= 11, N <= 10^4): numba parallel is slower than NumPy (0.5x-0.9x). One
-unexplained outlier (Cython exact OpenMP at (11, 10^4): 0.1x, one measurement). **Criterion 2: reported.**
+Threads (large cells, N >= 10^5 or K >= 33): time_1 / time_t median, with the spread over cells:
+| form | 6 threads (ideal 6) | 12 threads (6 cores, ideal 6-12) |
+|---|---|---|
+| Cython exact OpenMP | 4.9x (3.6-5.9) | 6.3x (5.4-6.9) |
+| Cython fast-math OpenMP | 4.7x (3.6-5.2) | 5.4x (4.1-6.7) |
+| numba parallel | 4.8x (4.1-4.9) | 5.3x (3.7-5.9) |
+| Scipp ops | 2.0x (1.0-3.4) | 1.6x (0.7-3.2) |
 
-### Whole fit, `scipy.optimize.least_squares` (`lm`), all rows converged and equal to the NumPy fit (chi2 rtol 1e-6, values rtol 1e-4)
+Against the one-thread NumPy loop at 12 threads: threaded compiled forms 4x-13x at large cells; slower than NumPy only for
+K = 1 with numba parallel at N <= 10^4 (0.46-0.50x). 12 threads give about 1.1x-1.3x over 6 threads (hyper-threading), so the
+efficiency per core at 6 threads is about 0.8 and the 12-thread "efficiency" against 12 is not a meaningful figure on this CPU.
+**Criterion 2: reported.** Scipp with its own pool gets 1.2x-2.8x over the one-thread NumPy loop at 6 threads for N >= 10^5 but
+scales poorly.
 
-| cell | NumPy loop | serial compiled (3 forms) | OpenMP exact | OpenMP fast-math | numba parallel | Scipp ops / elemwise |
+### Whole fits, `scipy.optimize.least_squares` (lm); threaded forms use all 12 threads
+| cell | NumPy loop | serial compiled | Cython exact OpenMP | Cython fast-math OpenMP | numba parallel | Scipp ops / elemwise |
 |---|---|---|---|---|---|---|
-| K=11, N=10^4 (33 params) | 0.318 s | 0.92-0.95x | 1.64x | 1.33x | 2.03x | 0.63x / 0.94x |
-| K=11, N=10^5 (33 params) | 3.471 s | 0.96-1.01x | 2.26x | 2.12x | 2.19x | 1.29x / 1.27x |
-| K=33, N=10^4 (99 params) | 40.06 s (nfev 125) | not run | | | | |
+| K=11, N=10^4 (33 params) | 0.32 s | 0.92-1.02x | 2.51x | 1.77x | 2.24x | 0.77x / 1.06x |
+| K=11, N=10^5 (33 params) | 3.12 s | 0.88-0.96x | 2.39x | 2.29x | 2.15x | 1.64x / 1.58x |
+| K=33, N=10^4 (99 params) | 38.15 s (nfev 125) | 1.08x exact; fast-math 0.59x-0.65x | 3.56x | 1.78x, **unequal** | 1.32x, **unequal** | 0.87x / 1.23x |
 
-**Criterion 3 (>= 1.5x at equal results): met by the threaded forms on the two completed cells** (1.33x-2.03x at N = 10^4,
-2.1x-2.3x at N = 10^5), **not by any single-thread compiled form** (0.92x-1.01x). Not measured: larger parameter counts, lmfit leg.
+Equality: all forms equal the NumPy fit at K = 11. At K = 33 **all four fast-math forms fail the gate** (chi2 differs from the
+reference by 0.0003%-0.0007%: 763979.06-763986.28 against 763988.73): fast-math reorders the arithmetic and the fit stopped at a
+slightly different point of a poorly conditioned problem. Their speed-ups there are not valid results.
 
-### Defects found in my own revision-2 tooling (the first two change how to read the data)
-1. `least_squares(method='lm')` runs MINPACK's analytic-Jacobian routine and builds the finite-difference Jacobian in a Python
-   wrapper, so `result.nfev` and `max_nfev` count residual calls only, not the ~n_params model calls per Jacobian. The first
-   `share` numbers for the scipy engine were therefore too low by ~(n+1); the table above is recomputed (upper bound,
-   njev <= nfev assumed). The cap and the time estimate ignored these calls; `estimate_fit_seconds` and `max_nfev`'s docstring are
-   corrected in `run_d.py`, untested.
-2. `run_share` crashed on multi-dataset workloads (fixed with `model_call`, tested: part of the 411 passed).
-3. The `lmfit` leg passed `max_evaluations` as a keyword, but `Fitter` takes it from a property; fixed (`fitter.max_evaluations`),
-   untested, leg not run.
+`lmfit` leg (two threaded forms only): K=11, N=10^5: 2.35x (Cython fast-math OpenMP) and 2.42x (numba parallel), equal results.
+K=33, N=10^4: NumPy 55.4 s / 13435 evaluations; Cython fast-math OpenMP 29.2 s / 19024 evaluations (unequal chi2); numba parallel
+22.5 s / 13930 evaluations (unequal values). Different evaluation counts mean the runs followed different paths, so the times are
+not comparable.
+
+**Criterion 3 (>= 1.5x at equal results): met by the exact-build threaded form (2.4x-3.6x on all three cells, equal), and by the
+fast-math/numba threaded forms only at K = 11 (1.8x-2.4x). Not met by any single-thread compiled form (0.6x-1.1x).**
 
 ### Recommendation (for the developer to decide)
-- **Not worth adding compiled model kernels to EasyScience for its typical sizes.** At QENS sizes the model call is ~1/3-1/2
-  of a fit, single-thread compiled code gains ~1.0x-1.5x there and threads lose, so the whole-fit gain is ~1.2x at best. The
-  scipy-direct engine (Test X/B follow-ups, 2.6x-10x) is the far larger lever, and it works for any model.
-- **Worth it only for large models** (N >= 10^5 points, expensive per-point math): an opt-in threaded kernel gave 2.1x-2.3x on
-  whole fits at equal results; users can already get this with `numba`/Cython in their own native model, which the `FastFitter`
-  and scipy engines accept as `f(x, p)`.
-- Open: why fast-math did not help; larger parameter counts; the lmfit leg; Scipp `elemwise_func` at the cells where it won.
-- Limits: one machine, one model family (exp-bound), one run per cell, 5-minute total budget, fit data partial.
+- Compiled single-thread kernels: **do not add** (about NumPy speed; the fast-math build adds result differences and no speed).
+- Threaded kernels: **worth an opt-in only for large models**; use the exact build, not fast-math. Gains whole-fit 2.4x-3.6x at N >= 10^4
+  with 33-99 parameters, but the real EasyScience cases (QENS: about 160 points per Q) sit at N where threads gain little (see
+  K = 11, N = 10^3-10^4 above), and the model call is only about 40-55% of a QENS fit (cap 1.5x-2.2x).
+- Users can already supply such a kernel as the native model `f(x, p)`; no EasyScience code is needed for it.
+- Limits: one machine, one model family (exp-bound), one run per cell, two `fit` cells not run, `lmfit` leg partial, many
+  threaded small-cell timings flagged unreliable.

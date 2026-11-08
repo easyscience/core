@@ -94,3 +94,19 @@ FORMS = {
     'numba_fastmath_parallel': _numba(_numba_parallel),
 }
 PILOT = 'cython_fastmath_openmp'  # the fastest form; fits first with this to see whether the problem converges
+
+
+# Threads a form really uses. NumPy ufuncs, the "serial" compiled forms and the Python loops are single-threaded by design;
+# the Scipp forms are None because Scipp's C++ core may use its own threads (measured through cpu_per_wall instead).
+ACTUAL_THREADS = {
+    'cython_exact_openmp': gauss_cy_exact.max_threads,
+    'cython_fastmath_openmp': gauss_cy_fast.max_threads,
+    'numba_fastmath_parallel': numba.get_num_threads,
+}
+
+
+def actual_threads(name: str):
+    """Threads the form is configured to use, 1 for single-threaded forms, ``None`` for the Scipp forms (unknown)."""
+    if name.startswith('scipp'):
+        return None
+    return ACTUAL_THREADS[name]() if name in ACTUAL_THREADS else 1
