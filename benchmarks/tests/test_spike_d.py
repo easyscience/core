@@ -66,11 +66,11 @@ def test_check_equal_accepts_equal_fits_and_names_the_reason_otherwise():
     assert 'reference' in run_d.check_equal(_row(converged=False), _row())
 
 
-def test_a_fit_is_capped_well_below_scipys_default_and_estimated_from_the_cap():
+def test_estimate_counts_the_jacobian_calls_that_scipys_nfev_does_not():
     n_params = 99
     assert run_d.max_nfev(n_params) == 40 * 100
-    assert run_d.max_nfev(n_params) < 100 * n_params * (n_params + 1)  # scipy's lm default cap
-    assert run_d.estimate_fit_seconds(0.02, n_params) == pytest.approx(0.02 * run_d.max_nfev(n_params))
+    # one counted residual evaluation is followed by up to n_params finite-difference calls (observed: nfev=125 took 40 s)
+    assert run_d.estimate_fit_seconds(0.02, n_params) == pytest.approx(0.02 * run_d.max_nfev(n_params) * (n_params + 1))
 
 
 @pytest.mark.parametrize('k', [1, 11, 33, 333])
@@ -90,3 +90,16 @@ def test_emit_appends_one_json_line_per_row(tmp_path):
     run_d.emit(str(out), {'a': 1})
     run_d.emit(str(out), {'b': [1, 2]})
     assert out.read_text().splitlines() == ['{"a": 1}', '{"b": [1, 2]}']
+
+
+def test_model_call_handles_single_and_multi_dataset_workloads():
+    from types import SimpleNamespace
+
+    p0 = np.array([2.0])
+    single = SimpleNamespace(multi=False, native_fit_function=lambda x, p: x * p[0], x=np.array([1.0, 2.0]))
+    multi = SimpleNamespace(multi=True, native_fit_function=[lambda x, p: x + p[0], lambda x, p: x * p[0]],
+                            x=[np.array([1.0]), np.array([3.0])])
+    np.testing.assert_array_equal(run_d.model_call(single, p0)(), [2.0, 4.0])
+    first, second = run_d.model_call(multi, p0)()
+    np.testing.assert_array_equal(first, [3.0])
+    np.testing.assert_array_equal(second, [6.0])

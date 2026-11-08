@@ -391,3 +391,15 @@ Not a clear gain over `LegacyFastFitter` there; use it where the parameter count
 `Parameter(0.0)` at 16000 live objects: 4472 -> 22 us; `a + b`: 4454 -> 36 us; flat beyond 1000 live objects; names identical to
 `develop` in the tested sequences. Fit timings: only qens-10 separates (1.29x), the others are indistinguishable within a noisy
 run. No `FastParameter` class is justified by the profile; the fix is one function in `global_object/`.
+
+## Test D: compiled model functions (summary; details and tables in `PLAN-test-d.md`)
+
+Partial, one run per cell, 5-minute total budget. Gaussian-sum model, nine forms (NumPy, Scipp ops, `scipp.elemwise_func`, Cython
+exact and fast-math, numba fast-math, threaded variants).
+- Step-0 gate (share of a fit in the model call, Amdahl cap): QENS 1.5x-2.2x, small models ~1.0x, `synthetic-100` 1.1x-1.5x.
+- One thread: compiled code is ~1.0x NumPy in most cells, 2.2x only with <= 11 Gaussians and >= 10^5 points; fast-math is not
+  faster than exact. Criterion 1 not met.
+- 12 threads: 4x-12x over one-thread NumPy at large cells, efficiency 0.34-0.60; slower than NumPy at N <= 10^4.
+- Whole fits (two cells complete): threaded forms 1.3x-2.3x at equal results, serial compiled ~1.0x.
+- Recommendation: not worth it at QENS sizes (~1.2x at best); worth it only for large-N models, which users can already provide
+  as native models. Defect found in my own tooling: scipy's `lm` `nfev` excludes Jacobian calls (see plan).

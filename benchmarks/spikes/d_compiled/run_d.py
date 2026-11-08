@@ -47,12 +47,17 @@ def applicable(name: str, k: int, n: int) -> bool:
 
 
 def max_nfev(n_params: int) -> int:
+    """
+    Cap passed to ``least_squares(method='lm')``. It limits *residual* evaluations only: scipy runs MINPACK's analytic-Jacobian
+    routine and builds the finite-difference Jacobian in a Python wrapper, so every counted evaluation is followed by up to
+    ``n_params`` uncounted model calls (found when a capped 99-parameter fit reported nfev=125 and took 40 s).
+    """
     return NFEV_PER_PARAMETER * (n_params + 1)
 
 
 def estimate_fit_seconds(t_eval: float, n_params: int) -> float:
-    """Upper bound of a capped fit: every allowed evaluation takes ``t_eval``."""
-    return max_nfev(n_params) * t_eval
+    """Upper bound of a capped fit: each of the ``max_nfev`` residual evaluations plus its ``n_params`` Jacobian calls."""
+    return max_nfev(n_params) * (n_params + 1) * t_eval
 
 
 def check_equal(reference: dict, row: dict, rtol_chi2: float = 1e-6, rtol_p: float = 1e-4) -> str | None:
@@ -86,6 +91,13 @@ def emit(out: str, row: dict) -> None:
         handle.flush()
 
 
+def model_call(workload, p0: np.ndarray):
+    """Zero-argument callable that evaluates the whole native model once; multi-dataset workloads hold one function per dataset."""
+    if workload.multi:
+        return lambda: [f(x, p0) for f, x in zip(workload.native_fit_function, workload.x)]
+    return lambda: workload.native_fit_function(workload.x, p0)
+
+
 def run_share(out: str) -> None:
     """Step 0: the share of a real fit spent in the model call, and the Amdahl cap it implies."""
     from benchmarks.harness.runner import _fit_once
@@ -94,13 +106,17 @@ def run_share(out: str) -> None:
     for name in SHARE_WORKLOADS:
         workload = WORKLOADS[name]()
         p0 = np.array([p.value for p in workload.native_parameters])
-        t_eval, _ = time_call(workload.native_fit_function, workload.x, p0)
+        t_eval, _ = time_call(model_call(workload, p0))
         for engine, kwargs in (('scipy', dict(fast=True, scipy=True)), ('lmfit', dict(fast=True))):
             elapsed, result = _fit_once(name, **kwargs)
             nfev = result['n_evaluations']
-            share = min(1.0, nfev * t_eval / elapsed)
-            emit(out, dict(mode='share', workload=name, engine=engine, t_eval_s=t_eval, nfev=nfev, fit_s=elapsed,
-                           share=share, amdahl_cap=None if share >= 1.0 else 1.0 / (1.0 - share)))
+            # scipy's nfev excludes the finite-difference Jacobian calls (n_free per Jacobian, njev <= nfev: upper bound);
+            # lmfit's MINPACK routine counts every call
+            calls = nfev * (workload.n_free + 1) if engine == 'scipy' else nfev
+            share = min(1.0, calls * t_eval / elapsed)
+            emit(out, dict(mode='share', workload=name, engine=engine, t_eval_s=t_eval, nfev=nfev, n_free=workload.n_free,
+                           model_calls=calls, fit_s=elapsed, share=share,
+                           amdahl_cap=None if share >= 1.0 else 1.0 / (1.0 - share)))
 
 
 def run_eval(out: str, threads: int | None) -> None:
@@ -179,8 +195,9 @@ def run_lmfit(out: str) -> None:
                 continue
             model = _basis_model(np.empty((1, start.size)), start, 0)
             fitter = FastFitter(model, lambda x, p, f=FORMS[name]: f(x, p), parameters=list(model._coefficients))
+            fitter.max_evaluations = max_nfev(start.size) * (start.size + 1)  # lmfit counts every call, Jacobian ones too
             t = time.perf_counter()
-            result = fitter.fit(x, y, weights=weights, max_evaluations=max_nfev(start.size))
+            result = fitter.fit(x, y, weights=weights)
             row = dict(time_s=time.perf_counter() - t, nfev=int(result.n_evaluations), converged=bool(result.success),
                        chi2=float(result.chi2), p=[float(model_p.value) for model_p in model._coefficients])
             if reference is None:
