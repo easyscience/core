@@ -1,0 +1,148 @@
+# SPDX-FileCopyrightText: 2026 EasyScience contributors <https://github.com/easyscience>
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""
+Compile a dependency expression (``'2 * a + b'``) into a plain function of floats, once, behind an AST whitelist.
+
+Why a gate: ``sympy.parse_expr`` and ``eval`` execute the string, and SymPy documents ``parse_expr`` as unsafe for
+untrusted input, so handing it a raw expression would be *worse* than asteval's sandbox. ``gate`` parses with ``ast`` first and
+accepts only: numeric constants, names from the dependency map, ``+ - * / ** %``, unary ``+ -``, and one-argument calls
+of a fixed function table. Everything else (attributes, subscripts, lambdas, comprehensions, f-strings, comparisons and
+conditionals, names starting with an underscore, unknown names, keyword or starred arguments) raises ``UnsafeExpression``,
+and the caller falls back to asteval, which stays the reference semantics.
+
+Two compilers sit behind the gate so the benchmark can say whether SymPy buys anything for plain values:
+``compile_sympy_values`` (gate -> ``parse_expr`` -> ``lambdify``) and ``compile_ast_values`` (gate -> ``compile`` of the gated
+tree). Both return a function of the floats in ``names`` order. They return values only; unit, variance and bounds of a
+dependent stay the job of ``Parameter`` arithmetic, so callers must restrict this to dimensionless inputs.
+
+Shortcuts (limits): at most 1000 characters and 200 nodes; constants up to 1e6; ``**`` needs a constant exponent
+of magnitude <= 64 or a name (so ``9**9**9`` and ``a**1000`` are refused rather than evaluated); no conditionals.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Callable
+from collections.abc import Sequence
+
+import numpy as np
+
+MAX_LENGTH, MAX_NODES, MAX_CONSTANT, MAX_EXPONENT = 1000, 200, 1e6, 64
+
+_NUMPY_FUNCTIONS = {
+    'sqrt': np.sqrt, 'exp': np.exp, 'log': np.log, 'log10': np.log10, 'sin': np.sin, 'cos': np.cos, 'tan': np.tan,
+    'arcsin': np.arcsin, 'arccos': np.arccos, 'arctan': np.arctan, 'sinh': np.sinh, 'cosh': np.cosh,
+    'tanh': np.tanh, 'abs': abs,
+}
+_BINARY = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod)
+_UNARY = (ast.USub, ast.UAdd)
+
+
+class UnsafeExpression(ValueError):
+    """The expression uses syntax outside the whitelist (or is malformed); use the asteval path instead."""
+
+
+def gate(expression: str, names: Sequence[str]) -> ast.Expression:
+    """
+    Parse ``expression`` and return its AST only if it is inside the whitelist.
+
+    Parameters
+    ----------
+    expression : str
+        Dependency expression, e.g. ``'2 * a + sqrt(b)'``.
+    names : Sequence[str]
+        The symbols allowed as variables (the dependency map keys).
+
+    Returns
+    -------
+    ast.Expression
+        The parsed tree, safe to compile or unparse.
+
+    Raises
+    ------
+    UnsafeExpression
+        If the input is not a string, is empty, too long, malformed, or uses anything outside the whitelist.
+    """
+    if not isinstance(expression, str) or not expression.strip():
+        raise UnsafeExpression('expression must be a non-empty string')
+    if len(expression) > MAX_LENGTH:
+        raise UnsafeExpression(f'expression longer than {MAX_LENGTH} characters')
+    try:
+        tree = ast.parse(expression.strip(), mode='eval')
+    except SyntaxError as error:
+        raise UnsafeExpression(f'not a valid expression: {error.msg}') from None
+    allowed_names = set(names)
+    call_functions = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    count = 0
+    for node in ast.walk(tree):
+        count += 1
+        if count > MAX_NODES:
+            raise UnsafeExpression(f'expression has more than {MAX_NODES} nodes')
+        _check(node, allowed_names, id(node) in call_functions)
+    return tree
+
+
+def _check(node: ast.AST, names: set[str], is_call_function: bool) -> None:
+    if isinstance(node, (ast.Expression, ast.Load)):
+        return
+    if isinstance(node, ast.BinOp):
+        if not isinstance(node.op, _BINARY):
+            raise UnsafeExpression(f'operator {type(node.op).__name__} is not allowed')
+        if isinstance(node.op, ast.Pow) and not _small_exponent(node.right):
+            raise UnsafeExpression('exponent must be a name or a constant of magnitude <= 64')
+        return
+    if isinstance(node, ast.UnaryOp):
+        if not isinstance(node.op, _UNARY):
+            raise UnsafeExpression(f'unary operator {type(node.op).__name__} is not allowed')
+        return
+    if isinstance(node, (ast.operator, ast.unaryop)):
+        return  # operators were checked at their BinOp / UnaryOp parent
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)) or abs(node.value) > MAX_CONSTANT:
+            raise UnsafeExpression(f'constant {node.value!r} is not allowed')
+        return
+    if isinstance(node, ast.Name):
+        # a function-table name is only valid as the callee of a Call, never as a value
+        if node.id.startswith('_') or not (node.id in names or (is_call_function and node.id in _NUMPY_FUNCTIONS)):
+            raise UnsafeExpression(f'name {node.id!r} is not allowed')
+        return
+    if isinstance(node, ast.Call):
+        func_ok = isinstance(node.func, ast.Name) and node.func.id in _NUMPY_FUNCTIONS
+        if not func_ok or node.keywords or len(node.args) != 1 or isinstance(node.args[0], ast.Starred):
+            raise UnsafeExpression('only one-argument calls of the function table are allowed')
+        return
+    raise UnsafeExpression(f'{type(node).__name__} is not allowed')
+
+
+def _small_exponent(node: ast.AST) -> bool:
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        node = node.operand
+    if isinstance(node, ast.Name):
+        return True
+    return isinstance(node, ast.Constant) and not isinstance(node.value, bool) and abs(node.value) <= MAX_EXPONENT
+
+
+def compile_ast_values(expression: str, names: Sequence[str]) -> Callable[..., float]:
+    """Gate, then compile the gated tree into ``lambda *names: <expression>`` with no builtins and the NumPy function table."""
+    tree = gate(expression, names)
+    source = f"lambda {', '.join(names)}: {ast.unparse(tree.body)}"
+    return eval(compile(ast.parse(source, mode='eval'), '<dependency>', 'eval'), {'__builtins__': {}, **_NUMPY_FUNCTIONS})  # noqa: S307  # gated tree only
+
+
+def compile_sympy_values(expression: str, names: Sequence[str]) -> Callable[..., float]:
+    """Gate, then ``parse_expr`` with no builtins and ``lambdify`` to NumPy; same signature as ``compile_ast_values``."""
+    import sympy  # imported here: sympy is only installed in the fast-spike environment
+    from sympy.parsing.sympy_parser import parse_expr
+
+    functions = {
+        'sqrt': sympy.sqrt, 'exp': sympy.exp, 'log': sympy.log, 'log10': lambda v: sympy.log(v, 10), 'sin': sympy.sin,
+        'cos': sympy.cos, 'tan': sympy.tan, 'arcsin': sympy.asin, 'arccos': sympy.acos, 'arctan': sympy.atan,
+        'sinh': sympy.sinh, 'cosh': sympy.cosh, 'tanh': sympy.tanh, 'abs': sympy.Abs,
+    }
+    tree = gate(expression, names)
+    symbols = {name: sympy.Symbol(name) for name in names}
+    # parse_expr wraps numbers in Integer/Float/Rational calls, so those names must exist in its globals
+    parse_globals = {'__builtins__': {}, 'Integer': sympy.Integer, 'Float': sympy.Float, 'Rational': sympy.Rational}
+    parsed = parse_expr(ast.unparse(tree.body), local_dict={**functions, **symbols}, global_dict=parse_globals)
+    return sympy.lambdify(list(symbols.values()), parsed, modules='numpy')
