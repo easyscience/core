@@ -101,3 +101,25 @@ def test_multi_dataset_with_dependents_equals_fast_lmfit():
     assert sum(r.chi2 for r in rb) == pytest.approx(sum(r.chi2 for r in ra), rel=1e-5)
     np.testing.assert_allclose(
         [q.value for q in b.native_parameters], [q.value for q in a.native_parameters], rtol=1e-3)
+
+
+def test_bounded_problem_with_solution_inside_bounds_uses_lm():
+    x, y, w = data()
+    obj = Line()  # bounds [-10, 10], truth (3, -1) inside
+    fitter = ScipyFitter(obj, native, parameters=[obj.m, obj.c])
+    fitter.fit(x, y, weights=w)
+    assert fitter.method_used == 'lm'
+
+
+def test_solution_outside_bounds_falls_back_to_trf_and_respects_the_bound():
+    x, y, w = data()
+    obj = Line(m_max=2.0)
+    fitter = ScipyFitter(obj, native, parameters=[obj.m, obj.c])
+    fitter.fit(x, y, weights=w)
+    assert fitter.method_used == 'trf' and obj.m.value <= 2.0 + 1e-12
+
+
+def test_fewer_points_than_parameters_does_not_crash():
+    obj = Line()
+    x = np.array([0.0])
+    ScipyFitter(obj, native, parameters=[obj.m, obj.c]).fit(x, np.array([1.0]), weights=np.array([1.0]))

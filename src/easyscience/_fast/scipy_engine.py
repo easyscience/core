@@ -10,8 +10,8 @@ lmfit; lmfit's own per-evaluation machinery, not the model or the parameter writ
 
 What is reproduced from lmfit: the residual ``(model - data) * weights``, the covariance ``inv(J^T J)`` scaled by the
 reduced chi-square (lmfit's ``scale_covar=True``), ``stderr = sqrt(diag(cov))``, and the write-back of value and error to
-the ``Parameter`` objects. What is not: lmfit's bound transformation (bounded problems use ``trf``, which handles bounds
-natively, so the path and the evaluation count differ), progress callbacks (refused), and errors for parameters sitting
+the ``Parameter`` objects. What is not: lmfit's bound transformation (bounds are handled by trying ``lm`` first and falling
+back to ``trf``, see ``ScipyLeastSquares``, so the path and the evaluation count differ), progress callbacks (refused), and errors for parameters sitting
 on a bound (computed from the Jacobian anyway; not validated against lmfit).
 """
 
@@ -29,7 +29,17 @@ from easyscience.fitting.minimizers import FitResults
 
 
 class ScipyLeastSquares(FastLMFit):
-    """Drives ``least_squares`` on the flat parameter vector of ``FastLMFit``'s ``ParameterArray``."""
+    """
+    Drives ``least_squares`` on the flat parameter vector of ``FastLMFit``'s ``ParameterArray``.
+
+    Method choice: without finite bounds, ``lm`` (MINPACK, the fastest measured). With finite bounds, ``lm`` is tried
+    first on the clamped objective and accepted only if the solution lies strictly inside the bounds (then it is also a
+    stationary point of the bounded problem); otherwise, or with fewer points than parameters, ``trf`` with bounds
+    runs from the start values. Shortcut: for a problem with several minima the ``lm`` path can end in a different
+    one than lmfit's bound-transformed path; the A/B equality gate is what checks this per workload.
+    """
+
+    on_method = None  # Callable[[str], None]; lets the fitter keep the choice after the engine is rebuilt
 
     def fit(
         self,
@@ -74,12 +84,20 @@ class ScipyLeastSquares(FastLMFit):
                 array.set_values(p)
                 return (func(x, view) - y) * weights
 
-            if bounded:
+            extra = engine_kwargs or {}
+            method_used, result = 'lm', None
+            if len(y) >= start.size:
+                result = least_squares(residual, start, method='lm', **options, **extra)
+                inside = np.all(result.x > array.mins) and np.all(result.x < array.maxs)
+                if bounded and not inside:
+                    result = None
+            if result is None:
+                method_used = 'trf'
                 result = least_squares(
-                    residual, start, bounds=(array.mins, array.maxs), method='trf', **options, **(engine_kwargs or {})
+                    residual, start, bounds=(array.mins, array.maxs), method='trf', **options, **extra
                 )
-            else:
-                result = least_squares(residual, start, method='lm', **options, **(engine_kwargs or {}))
+            if self.on_method is not None:
+                self.on_method(method_used)
             array.set_values(result.x)
             errors = self._standard_errors(result, len(y))
             for i, (name, parameter) in enumerate(self._cached_pars.items()):
@@ -109,20 +127,32 @@ class ScipyLeastSquares(FastLMFit):
         if n_points <= n:
             return None
         try:
-            covariance = np.linalg.inv(result.jac.T @ result.jac) * (np.sum(result.fun**2) / (n_points - n))
+            # least_squares returns the Jacobian Fortran-ordered; J.T @ J is ~100x slower on it (39 ms vs 0.3 ms at 2000x100)
+            jacobian = np.ascontiguousarray(result.jac)
+            covariance = np.linalg.inv(jacobian.T @ jacobian) * (np.sum(result.fun**2) / (n_points - n))
         except np.linalg.LinAlgError:
             return None
         diagonal = np.diag(covariance)
         return np.sqrt(diagonal) if np.all(diagonal >= 0) else None
 
 
-class ScipyFitter(FastFitter):
-    """``FastFitter`` (native ``f(x, p)``) that uses ``ScipyLeastSquares`` as the engine."""
+class _ScipyMixin:
+    """Uses ``ScipyLeastSquares`` and keeps the method it chose (``method_used``) after the engine is rebuilt."""
 
     _engine = ScipyLeastSquares
+    method_used: str | None = None
+
+    def _update_minimizer(self, minimizer_enum) -> None:
+        super()._update_minimizer(minimizer_enum)
+        self._minimizer.on_method = self._record_method
+
+    def _record_method(self, name: str) -> None:
+        self.method_used = name
 
 
-class ScipyMultiFitter(FastMultiFitter):
-    """``FastMultiFitter`` that uses ``ScipyLeastSquares`` as the engine."""
+class ScipyFitter(_ScipyMixin, FastFitter):
+    """``FastFitter`` (native ``f(x, p)``) that fits with ``scipy.optimize.least_squares``."""
 
-    _engine = ScipyLeastSquares
+
+class ScipyMultiFitter(_ScipyMixin, FastMultiFitter):
+    """``FastMultiFitter`` that fits with ``scipy.optimize.least_squares``."""
