@@ -1,0 +1,6 @@
+*.so
+*.c
+*.o
+build/
+gauss_cy_exact.pyx
+gauss_cy_fast.pyx
