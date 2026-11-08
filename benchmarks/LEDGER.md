@@ -1,6 +1,6 @@
 # Execution ledger: plan benchmarks/PLAN-harness-and-test-a.md
 
-Plan executed natively on branch `perf-fast-path-strangler-ab-tests`. Standing rule: no commits without the developer's say-so, so
+Plan executed natively on branch `faster-fitting`. Standing rule: no commits without the developer's say-so, so
 "complete" lines carry no commit range. This file is documentation for a future ADR.
 
 ## Pre-flight (shared interfaces)

@@ -1,6 +1,6 @@
 # Fast-path A/B programme: design spec
 
-Branch: `perf-fast-path-strangler-ab-tests` (off `develop`). Status: draft for review, uncommitted.
+Branch: `faster-fitting` (off `develop`). Status: draft for review, uncommitted.
 
 ## 1. Goal and method
 
