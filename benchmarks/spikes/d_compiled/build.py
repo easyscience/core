@@ -30,7 +30,8 @@ def build(name: str, extra: list[str]) -> bool:
     copy = HERE / f'{name}.pyx'  # Cython names the module init after the file, so each variant needs its own file
     copy.write_text(SOURCE.read_text())
     subprocess.run([sys.executable, '-m', 'cython', '-3', str(copy), '-o', str(HERE / f'{name}.c')], check=True)
-    subprocess.run(['gcc', *COMMON, *extra, INCLUDE, str(HERE / f'{name}.c'), '-o', str(target)], check=True)
+    # -lm after the sources: with -ffast-math GCC emits calls to glibc's vectorised exp (libmvec), which lives behind libm
+    subprocess.run(['gcc', *COMMON, *extra, INCLUDE, str(HERE / f'{name}.c'), '-o', str(target), '-lm'], check=True)
     return True
 
 
