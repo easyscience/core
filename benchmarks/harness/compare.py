@@ -98,6 +98,7 @@ def interleaved_runs(
     base: Path, head: Path, name: str, repeats: int, rounds: int, head_fast: bool = False,
     head_legacy_fast: bool = False,
     head_scipy: bool = False,
+    head_legacy_scipy: bool = False,
 ) -> tuple[dict, dict]:
     """
     Alternate base and head subprocesses ``rounds`` times, so drift and thermal state hit both trees
@@ -106,13 +107,13 @@ def interleaved_runs(
     base_runs, head_runs = [], []
     for _ in range(rounds):
         base_runs.append(run_in_tree(base, name, repeats))
-        head_runs.append(run_in_tree(head, name, repeats, fast=head_fast, legacy_fast=head_legacy_fast, scipy=head_scipy))
+        head_runs.append(run_in_tree(head, name, repeats, fast=head_fast, legacy_fast=head_legacy_fast, scipy=head_scipy, legacy_scipy=head_legacy_scipy))
     return merge_runs(base_runs), merge_runs(head_runs)
 
 
 def run_in_tree(
     tree: Path, name: str, repeats: int, fast: bool = False, legacy_fast: bool = False,
-    scipy: bool = False,
+    scipy: bool = False, legacy_scipy: bool = False,
 ) -> dict:
     """
     Run the runner in a subprocess that imports ``easyscience`` from ``<tree>/src``.
@@ -126,7 +127,7 @@ def run_in_tree(
         out = Path(tmp) / 'out.json'
         subprocess.run(
             [sys.executable, '-m', 'benchmarks.harness.runner', name, '--repeats', str(repeats),
-             '--out', str(out), *(['--fast'] if fast else []), *(['--legacy-fast'] if legacy_fast else []), *(['--scipy'] if scipy else [])],
+             '--out', str(out), *(['--fast'] if fast else []), *(['--legacy-fast'] if legacy_fast else []), *(['--scipy'] if scipy else []), *(['--legacy-scipy'] if legacy_scipy else [])],
             cwd=REPO_ROOT, env=env, check=True,
         )
         return json.loads(out.read_text())
@@ -142,16 +143,17 @@ def main() -> None:
     parser.add_argument('--fast', action='store_true', help='head runs the native model with FastFitter')
     parser.add_argument('--legacy-fast', action='store_true', help='head runs the legacy model with LegacyFastFitter')
     parser.add_argument('--scipy', action='store_true', help='head runs the native model through scipy least_squares (looser gate)')
+    parser.add_argument('--legacy-scipy', action='store_true', help='head runs the legacy model through scipy least_squares (looser gate)')
     parser.add_argument('--save', type=Path, help='write both raw results to this JSON file')
     args = parser.parse_args()
-    base, head = interleaved_runs(args.base, args.head, args.name, args.repeats, args.rounds, args.fast, args.legacy_fast, args.scipy)
+    base, head = interleaved_runs(args.base, args.head, args.name, args.repeats, args.rounds, args.fast, args.legacy_fast, args.scipy, args.legacy_scipy)
     if args.save:
         args.save.write_text(json.dumps({'base': base, 'head': head}, indent=2))
     print(f"base tree: {base['env']['easyscience_file']}")
     print(f"head tree: {head['env']['easyscience_file']}")
     out = (
         compare_results(base, head, rtol=1e-4, check_evaluations=False)
-        if args.scipy
+        if args.scipy or args.legacy_scipy
         else compare_results(base, head)
     )
     print(

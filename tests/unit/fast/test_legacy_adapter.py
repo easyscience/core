@@ -164,3 +164,39 @@ def _update_calls(fitter_class, **kwargs):
 def test_cascade_is_not_run_per_evaluation_for_compiled_dependents(kwargs):
     stock, fast = _update_calls(Fitter, **kwargs), _update_calls(LegacyFastFitter, **kwargs)
     assert fast * 3 < stock, (stock, fast)  # only the write-back after convergence, not one per evaluation
+
+
+# --- legacy model driven by scipy.optimize.least_squares (scipy engine + compiled dependents) ---
+from easyscience._fast.legacy_adapter import LegacyScipyFitter  # noqa: E402
+
+
+def _stock_and_legacy_scipy(**kwargs):
+    x, y, w = data()
+    a, b = Line(**kwargs), Line(**kwargs)
+    stock = Fitter(a, a).fit(x, y, weights=w)
+    fitter = LegacyScipyFitter(b, b)
+    return stock, fitter.fit(x, y, weights=w), fitter, a, b
+
+
+@pytest.mark.parametrize('kwargs', [{}, {'with_dependent': True}, {'with_dependent': True, 'chain': True}])
+def test_legacy_scipy_equals_stock_within_the_scipy_gate(kwargs):
+    stock, fast, fitter, a, b = _stock_and_legacy_scipy(**kwargs)
+    assert fitter.used_fast_path is True and fitter.method_used == 'lm'
+    assert fast.chi2 == pytest.approx(stock.chi2, rel=1e-6)
+    assert b.m.value == pytest.approx(a.m.value, rel=1e-4)
+    assert b.c.value == pytest.approx(a.c.value, rel=1e-4, abs=1e-6)
+    assert b.m.error == pytest.approx(a.m.error, rel=1e-3)
+    if b._e is not None:
+        assert b._e.value == pytest.approx(3 * b._d.value + b.m.value, rel=1e-12)  # cascade ran after the fit
+
+
+def test_legacy_scipy_falls_back_to_stock_for_uncompilable_dependent():
+    stock, fast, fitter, a, b = _stock_and_legacy_scipy(with_dependent=True, expression='m + sum([1, 2])')
+    assert fitter.used_fast_path is False
+    assert fast.n_evaluations == stock.n_evaluations
+    assert fast.chi2 == pytest.approx(stock.chi2, rel=1e-10)
+
+
+def test_legacy_scipy_does_not_cascade_per_evaluation():
+    stock, fast = _update_calls(Fitter, chain=True), _update_calls(LegacyScipyFitter, chain=True)
+    assert fast * 3 < stock, (stock, fast)

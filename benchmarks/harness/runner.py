@@ -43,7 +43,9 @@ def _canonical_p(workload, first) -> list[float]:
     return [float(first.p['p' + q.unique_name]) for q in ordered]
 
 
-def _fit_once(name: str, fast: bool = False, legacy_fast: bool = False, scipy: bool = False) -> tuple[float, dict]:
+def _fit_once(
+    name: str, fast: bool = False, legacy_fast: bool = False, scipy: bool = False, legacy_scipy: bool = False
+) -> tuple[float, dict]:
     """
     Build the workload fresh and time only the fit call.
 
@@ -57,9 +59,13 @@ def _fit_once(name: str, fast: bool = False, legacy_fast: bool = False, scipy: b
     gc.collect()
     live = len(global_object.registry)
     workload = WORKLOADS[name]()
-    if legacy_fast:
-        from easyscience._fast.legacy_adapter import LegacyFastFitter
-        from easyscience._fast.legacy_adapter import LegacyFastMultiFitter
+    if legacy_fast or legacy_scipy:
+        if legacy_scipy:
+            from easyscience._fast.legacy_adapter import LegacyScipyFitter as LegacyFastFitter
+            from easyscience._fast.legacy_adapter import LegacyScipyMultiFitter as LegacyFastMultiFitter
+        else:
+            from easyscience._fast.legacy_adapter import LegacyFastFitter
+            from easyscience._fast.legacy_adapter import LegacyFastMultiFitter
 
         if workload.multi:
             fitter = LegacyFastMultiFitter(workload.obj, workload.fit_function)
@@ -137,7 +143,8 @@ def _git_sha(path: Path) -> str:
 
 
 def run_workload(
-    name: str, repeats: int = 7, fast: bool = False, legacy_fast: bool = False, scipy: bool = False
+    name: str, repeats: int = 7, fast: bool = False, legacy_fast: bool = False, scipy: bool = False,
+    legacy_scipy: bool = False,
 ) -> dict:
     """
     Time ``repeats`` fits of workload ``name``.
@@ -165,7 +172,7 @@ def run_workload(
     """
     times, first, live = [], None, []
     for _ in range(repeats):
-        elapsed, result = _fit_once(name, fast or scipy, legacy_fast, scipy)
+        elapsed, result = _fit_once(name, fast or scipy, legacy_fast, scipy, legacy_scipy)
         times.append(elapsed)
         live.append(result['registry_at_start'])
         if first is None:
@@ -187,6 +194,7 @@ def run_workload(
             'fast': fast,
             'legacy_fast': legacy_fast,
             'scipy': scipy,
+            'legacy_scipy': legacy_scipy,
             'used_fast_path': first['used_fast_path'],
             'python': platform.python_version(),
             'numpy': np.__version__,
@@ -204,9 +212,10 @@ def main() -> None:
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--fast', action='store_true', help='fit the native model with FastFitter')
     parser.add_argument('--scipy', action='store_true', help='native model through scipy least_squares')
+    parser.add_argument('--legacy-scipy', action='store_true', help='legacy model through scipy least_squares (looser gate)')
     parser.add_argument('--legacy-fast', action='store_true', help='fit the legacy model with LegacyFastFitter')
     args = parser.parse_args()
-    args.out.write_text(json.dumps(run_workload(args.name, args.repeats, args.fast, args.legacy_fast, args.scipy), indent=2))
+    args.out.write_text(json.dumps(run_workload(args.name, args.repeats, args.fast, args.legacy_fast, args.scipy, args.legacy_scipy), indent=2))
 
 
 if __name__ == '__main__':

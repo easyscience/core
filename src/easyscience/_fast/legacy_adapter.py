@@ -19,6 +19,7 @@ from collections.abc import Callable
 import numpy as np
 
 from easyscience import global_object
+from easyscience._fast.scipy_engine import ScipyLeastSquares
 from easyscience._fast.sympy_dependency import UnsafeExpression
 from easyscience._fast.sympy_dependency import compile_ast_values
 from easyscience._fast.parameter_array import ParameterArray
@@ -188,3 +189,80 @@ class LegacyFastFitter(_LegacyFastMixin, Fitter):
 
 class LegacyFastMultiFitter(_LegacyFastMixin, MultiFitter):
     """``MultiFitter`` with the same calling convention and the fast write path."""
+
+
+class LegacyScipyLM(ScipyLeastSquares):
+    """
+    A legacy model (``f(x)`` reading ``Parameter``s) fitted by ``scipy.optimize.least_squares``.
+
+    Combines the two speed-ups: no lmfit per-evaluation overhead (``ScipyLeastSquares``) and no ``Parameter`` machinery
+    in the loop (``_plan``: direct scalar writes, dependents recomputed from compiled functions). When ``_plan`` says it is
+    unsafe, or a progress callback is requested, ``fit`` runs the stock lmfit path unchanged and logs the reason.
+    Same looser equality gate as the other scipy engine (different optimizer).
+    """
+
+    used_fast_path: bool = False
+    dependency_compiler: Callable = staticmethod(compile_ast_values)
+    on_decision: Callable[[bool], None] | None = None
+    _plan_entries: list | None = None  # None -> stock path
+
+    def fit(self, *args, **kwargs):
+        free = list({p.unique_name: p for p in self._object.get_free_parameters()}.values())
+        reason, plan = _plan(free, self.dependency_compiler)
+        if reason is None and kwargs.get('progress_callback') is not None:
+            reason = 'progress callbacks are not supported by the scipy engine'
+        self.used_fast_path = reason is None
+        if self.on_decision is not None:
+            self.on_decision(self.used_fast_path)
+        if reason is not None:
+            global_object.log.getLogger('fitting.fast').info(
+                f'Fast write path not used, fallback to the stock engine: {reason}.'
+            )
+            self._plan_entries = None
+            return LMFit.fit(self, *args, **kwargs)
+        self._plan_entries, self._free = plan, free
+        return super().fit(*args, **kwargs)
+
+    def _generate_fit_function(self) -> Callable:
+        if self._plan_entries is None:
+            return LMFit._generate_fit_function(self)
+        legacy, plan, scalars = self._original_fit_function, self._plan_entries, [p._scalar for p in self._free]
+
+        def native(x: np.ndarray, p: np.ndarray) -> np.ndarray:
+            values = p.tolist()  # p is the already clamped view of the ParameterArray
+            for scalar, value in zip(scalars, values):
+                scalar.value = value
+            for scalar, function, slots, constants in plan:
+                value = float(function(*[values[i] for i in slots], *constants))
+                values.append(value)
+                scalar.value = value
+            return legacy(x)
+
+        self._original_fit_function = native  # the engine is rebuilt per fit, so this does not stack
+        return super()._generate_fit_function()
+
+
+class _LegacyScipyMixin:
+    """Selects ``LegacyScipyLM`` for lmfit (stock engine otherwise); keeps the decision and the scipy method used."""
+
+    used_fast_path: bool | None = None
+    method_used: str | None = None
+
+    def _update_minimizer(self, minimizer_enum: Minimizers) -> None:
+        if minimizer_enum.package == 'lm':
+            self._minimizer = LegacyScipyLM(
+                obj=self._fit_object, fit_function=self.fit_function, minimizer_enum=minimizer_enum
+            )
+            self._minimizer.on_decision = lambda decision: setattr(self, 'used_fast_path', decision)
+            self._minimizer.on_method = lambda name: setattr(self, 'method_used', name)
+        else:
+            self._minimizer = factory(minimizer_enum, self._fit_object, self.fit_function)
+        self._enum_current_minimizer = minimizer_enum
+
+
+class LegacyScipyFitter(_LegacyScipyMixin, Fitter):
+    """``Fitter`` for legacy models, driven by ``scipy.optimize.least_squares`` where that is safe."""
+
+
+class LegacyScipyMultiFitter(_LegacyScipyMixin, MultiFitter):
+    """``MultiFitter`` for legacy models, driven by ``scipy.optimize.least_squares`` where that is safe."""
