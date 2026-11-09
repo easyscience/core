@@ -40,6 +40,7 @@ class Workload:
     multi: bool = False
     native_fit_function: object = None  # f(x, p) (one per dataset if multi); None if not available
     native_parameters: object = None  # the free Parameters in the order p has; None if not available
+    native_uses: object = None  # bool (n_spectra, n_parameters): spectrum i reads parameter j (multi only; Test K)
 
 
 class _BasisModel(ModelBase):
@@ -304,6 +305,11 @@ def _qens_lineshape(energy, scale, delta_fraction, width):
     return scale * (delta_fraction * gauss + (1 - delta_fraction) * voigt)
 
 
+def _shared_and_own_scale(n_shared: int, n_spectra: int) -> np.ndarray:
+    """Columns [shared..., scale_0 ... scale_{n-1}]: shared parameters are read by every spectrum, a scale by its own."""
+    return np.hstack([np.ones((n_spectra, n_shared), bool), np.eye(n_spectra, dtype=bool)])
+
+
 def qens(n_q: int, n_energy: int = 160, seed: int = 0) -> Workload:
     """
     Notebook 3b, step 4: simultaneous jump-diffusion fit over ``n_q`` Q values.
@@ -357,6 +363,7 @@ def qens(n_q: int, n_energy: int = 160, seed: int = 0) -> Workload:
     return Workload(
         f'qens-{n_q}', models, models, xs, ys, ws, 3 + n_q, multi=True,
         native_fit_function=natives, native_parameters=[D, tau, frac] + scale_parameters,
+        native_uses=_shared_and_own_scale(3, n_q),
     )
 
 
@@ -425,6 +432,7 @@ def qens_qtb(n_q: int = 5, n_t: int = 4, n_b: int = 2, n_energy: int = 160, seed
     return Workload(
         f'qens-qtb-{len(grid)}', models, models, xs, ys, ws, 5 + len(grid), multi=True,
         native_fit_function=natives, native_parameters=[D0, tau0, slope, frac, shift] + scale_parameters,
+        native_uses=_shared_and_own_scale(5, len(grid)),
     )
 
 

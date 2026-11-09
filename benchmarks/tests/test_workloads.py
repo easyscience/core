@@ -110,3 +110,43 @@ def test_qtb_dependents_follow_the_free_parameters_through_three_levels():
     slope.value = 1.2  # reaches D_T and tau_T (a diamond) and from them every width
     changed = sum(before[k] != attached[k].value for k in before)
     assert changed == 5 * 3  # the widths of 5 Q values at the 3 temperatures below the reference; the field shifts do not depend on it
+
+
+# --- Test K: which parameters each spectrum reads ---
+QENS_NAMES = ['qens-10', 'qens-40', 'qens-qtb-40']
+
+
+def probe_uses(workload, p, rel=1e-3):
+    """Perturb each parameter and mark the spectra whose output changes."""
+    uses = np.zeros((len(workload.x), len(p)), bool)
+    base = [f(x, p) for f, x in zip(workload.native_fit_function, workload.x)]
+    for j in range(len(p)):
+        shifted = p.copy()
+        shifted[j] += rel * max(1.0, abs(p[j]))
+        for i, (f, x) in enumerate(zip(workload.native_fit_function, workload.x)):
+            uses[i, j] = np.any(f(x, shifted) != base[i])
+    return uses
+
+
+@pytest.mark.parametrize('name', QENS_NAMES)
+def test_declared_pattern_covers_the_probed_pattern(name):
+    w = WORKLOADS[name]()
+    start = np.array([q.value for q in w.native_parameters])
+    other = start * np.random.default_rng(3).uniform(0.7, 1.3, start.size)
+    for p in (start, other):
+        assert np.all(probe_uses(w, p) <= w.native_uses)  # declaring more than needed is allowed, less is not
+
+
+@pytest.mark.parametrize('name', QENS_NAMES)
+def test_a_too_sparse_pattern_is_detected(name):
+    w = WORKLOADS[name]()
+    start = np.array([q.value for q in w.native_parameters])
+    too_sparse = w.native_uses.copy()
+    too_sparse[0, 0] = False  # the first shared parameter is read by spectrum 0
+    assert not np.all(probe_uses(w, start) <= too_sparse)
+
+
+@pytest.mark.parametrize('name', QENS_NAMES)
+def test_declared_matrix_shape_matches_workload(name):
+    w = WORKLOADS[name]()
+    assert w.native_uses.shape == (len(w.x), len(w.native_parameters)) and w.native_uses.dtype == bool
