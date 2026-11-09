@@ -33,7 +33,7 @@ from benchmarks.harness.system_state import system_snapshot
 FAST_ENV, SAMPLING_ENV = 'fast-spike-env', 'sampling-spike-env'
 COMPARE_WORKLOADS = ('synthetic-10', 'synthetic-100', 'synthetic-1000', 'dependent-10x100', 'dependent-100x1000',
                      'multi-4', 'multi-64', 'quadratic', 'gaussian', 'qens-10', 'qens-40')
-COMPARE_FLAGS = {'B': ['--fast'], 'X': ['--legacy-fast'], 'B-scipy': ['--scipy'], 'X-scipy': ['--legacy-scipy'], 'E': ['--fast-names']}
+COMPARE_FLAGS = {'B': ['--fast'], 'X': ['--legacy-fast'], 'B-scipy': ['--scipy'], 'X-scipy': ['--legacy-scipy'], 'E': ['--fast-names'], 'J': ['--fast-parameter']}
 COMPARE_THREADS = (1, 12)  # serial and every CPU: the Scipp-based workloads differ between them
 D_STEPS = (('probe_t1', ['--threads', '1']), ('probe_t6', ['--threads', '6']), ('probe_t12', ['--threads', '12']), ('share', []), ('eval_t1', ['--threads', '1']), ('eval_t6', ['--threads', '6']), ('eval_t12', ['--threads', '12']),
            ('fit', []), ('lmfit', []))
@@ -48,6 +48,7 @@ def build_steps(base: str) -> list[dict]:
     steps = []
     for module, group in (('micro', 'A'), ('registry_scaling', 'A'), ('test_a', 'A'), ('races', 'A')):
         steps.append(dict(name=f'a-{module}', group=group, cmd=_pixi(FAST_ENV, 'python', '-m', f'benchmarks.harness.{module}')))
+    steps.append(dict(name='j-parameter-micro', group='J', cmd=_pixi(FAST_ENV, 'python', '-m', 'benchmarks.harness.fast_parameter_micro', '{out}/j-parameter-micro.jsonl')))
     for label, flags in COMPARE_FLAGS.items():
         group = label.split('-')[0]
         for workload in COMPARE_WORKLOADS:
@@ -147,7 +148,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--base', default='../easyscience-core-develop', help='develop worktree for the A/B comparisons')
-    parser.add_argument('--only', nargs='*', default=[], help='groups: A B X E C D FG G2 H I')
+    parser.add_argument('--only', nargs='*', default=[], help='groups: A B X E J C D FG G2 H I')
     parser.add_argument('--skip', nargs='*', default=[])
     parser.add_argument('--dry-run', action='store_true', help='print the commands; run nothing')
     args = parser.parse_args()

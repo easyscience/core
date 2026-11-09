@@ -14,7 +14,7 @@ def test_every_step_has_a_unique_name_and_a_pixi_command():
 
 def test_all_tests_are_covered_by_at_least_one_step():
     groups = {s['group'] for s in run_all.build_steps(base='b')}
-    assert groups >= {'A', 'B', 'X', 'E', 'D', 'FG', 'G2', 'H', 'I'}
+    assert groups >= {'A', 'B', 'X', 'E', 'J', 'D', 'FG', 'G2', 'H', 'I'}
 
 
 def test_compare_steps_pin_threads_and_save_raw_results():

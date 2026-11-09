@@ -177,6 +177,10 @@ def run_workload(
         from easyscience._fast.fast_names import install_fast_names
 
         install_fast_names()
+    if os.environ.get('EASYSCIENCE_FAST_PARAMETER') == '1':  # head tree only, set by compare.py
+        from easyscience._fast.fast_parameter import install_fast_parameter
+
+        install_fast_parameter()
     times, first, live = [], None, []
     for _ in range(repeats):
         elapsed, result = _fit_once(name, fast or scipy, legacy_fast, scipy, legacy_scipy)
@@ -203,6 +207,7 @@ def run_workload(
             'scipy': scipy,
             'legacy_scipy': legacy_scipy,
             'fast_names': os.environ.get('EASYSCIENCE_FAST_NAMES') == '1',
+            'fast_parameter': os.environ.get('EASYSCIENCE_FAST_PARAMETER') == '1',
             'used_fast_path': first['used_fast_path'],
             'python': platform.python_version(),
             'numpy': np.__version__,

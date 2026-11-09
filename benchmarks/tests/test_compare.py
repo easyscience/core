@@ -75,7 +75,7 @@ def test_merge_runs_concatenates_times_and_keeps_first_result():
 def test_interleaved_runs_alternate_trees(monkeypatch, tmp_path):
     calls = []
 
-    def fake(tree, name, repeats, fast=False, legacy_fast=False, scipy=False, legacy_scipy=False, fast_names=False, threads=None):
+    def fake(tree, name, repeats, fast=False, legacy_fast=False, scipy=False, legacy_scipy=False, fast_names=False, threads=None, fast_parameter=False):
         calls.append(str(tree))
         return _timed([1.0, 1.0])
 
@@ -95,7 +95,7 @@ def test_check_evaluations_can_be_switched_off():
 def test_threads_option_reaches_both_trees(monkeypatch, tmp_path):
     seen = []
 
-    def fake(tree, name, repeats, fast=False, legacy_fast=False, scipy=False, legacy_scipy=False, fast_names=False, threads=None):
+    def fake(tree, name, repeats, fast=False, legacy_fast=False, scipy=False, legacy_scipy=False, fast_names=False, threads=None, fast_parameter=False):
         seen.append(threads)
         return _timed([1.0, 1.0])
 
