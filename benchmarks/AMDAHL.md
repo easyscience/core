@@ -27,6 +27,10 @@ Treat every figure as an indication for the ADR discussion.
 at most 10.6x, 5.7x and 5.3x (`develop / model time`). The fast native path achieved 3.78x, 3.17x and 3.63x, so it has taken
 about 56%, 66% and 77% of the possible gain on a log scale (`log(achieved)/log(ceiling)`); the rest is what lmfit itself still costs per evaluation (see below).
 
+![Seconds per fit, split into model and everything else](figures/amdahl_time_split.png)
+
+![Achieved speed-up against the ceiling](figures/amdahl_gain_vs_ceiling.png)
+
 ## What is left in the fast path (B)
 
 | share of the fast-path time | qens-10 | qens-40 | qens-qtb-40 |
@@ -59,6 +63,10 @@ evaluations per step.
 
 So threading the existing fit cannot pay on `qens-10` (at most 1.4x for 12 threads), is worth at most 2x on `qens-40`, and
 at most about 2.6x on the Q x T x B grid. These are ceilings: they ignore thread start-up, the GIL and memory traffic.
+
+![Amdahl ceiling for threading the model](figures/amdahl_thread_ceiling.png)
+
+Figures are made by `python -m benchmarks.harness.amdahl_plots` from the numbers in the input table above.
 
 ## What would move the ceiling
 
