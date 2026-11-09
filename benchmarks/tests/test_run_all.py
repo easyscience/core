@@ -113,13 +113,15 @@ def test_stop_request_ends_the_run_after_killing_the_step(tmp_path, monkeypatch)
     assert not (tmp_path / 'next.done').exists()
 
 
-def test_default_plan_is_qens_only_at_one_cpu_and_full_adds_the_rest():
+def test_default_plan_is_the_qens_core_and_full_adds_the_rest():
+    """Core: Tests A, J, B, X and the scipy variants on QENS at one CPU, plus the lmfit overhead on QENS (developer, 2026-11-09)."""
     steps = run_all.build_steps(base='b')
     core = run_all.select(steps, only=[], skip=[])
     names = [s['name'] for s in core]
     compare = [n for n in names if n.startswith('compare-')]
     assert compare and all('qens' in n and n.endswith('-t1') for n in compare)
-    assert len(compare) == 6 * 3  # six flag sets on the three QENS workloads
-    assert 'g2-dream' in names and 'i-independent_fits_i' in names and 'h-sampling' not in names and not any(n.startswith('fg-') for n in names)
-    assert len(core) < 45 and len(run_all.select(steps, only=[], skip=[], full=True)) == len(steps)
-    assert {s['group'] for s in core} >= {'A', 'E', 'J', 'B', 'X', 'G2', 'C', 'I', 'D'}
+    assert len(compare) == 5 * 3  # B, X, B-scipy, X-scipy, J on the three QENS workloads
+    assert not any(n.startswith(('compare-E-', 'd-', 'i-', 'fg-', 'g2-', 'h-')) for n in names)
+    assert {s['group'] for s in core} == {'A', 'B', 'X', 'J', 'C'}
+    assert len(run_all.select(steps, only=[], skip=[], full=True)) == len(steps)
+    assert {s['name'] for s in run_all.select(steps, only=['G2'], skip=[])} == {'g2-dream'}  # a named group still runs completely

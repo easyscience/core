@@ -36,8 +36,8 @@ OTHER = ('synthetic-10', 'synthetic-100', 'synthetic-1000', 'dependent-10x100', 
          'multi-4', 'multi-64', 'quadratic', 'gaussian')  # generic workloads: only with --full
 COMPARE_FLAGS = {'B': ['--fast'], 'X': ['--legacy-fast'], 'B-scipy': ['--scipy'], 'X-scipy': ['--legacy-scipy'], 'E': ['--fast-names'], 'J': ['--fast-parameter']}
 COMPARE_THREADS = (1, 12)  # 12 only with --full: a QENS fit runs on one CPU unless the user parallelises (Test I)
-D_STEPS = (('probe_t1', ['--threads', '1'], True), ('probe_t6', ['--threads', '6'], False), ('probe_t12', ['--threads', '12'], False), ('share', [], False),
-           ('eval_t1', ['--threads', '1'], True), ('eval_t6', ['--threads', '6'], False), ('eval_t12', ['--threads', '12'], True),
+D_STEPS = (('probe_t1', ['--threads', '1'], False), ('probe_t6', ['--threads', '6'], False), ('probe_t12', ['--threads', '12'], False), ('share', [], False),
+           ('eval_t1', ['--threads', '1'], False), ('eval_t6', ['--threads', '6'], False), ('eval_t12', ['--threads', '12'], False),
            ('fit', [], False), ('lmfit', [], False))
 
 
@@ -60,15 +60,15 @@ def build_steps(base: str) -> list[dict]:
             for threads in COMPARE_THREADS:
                 name = f'compare-{label}-{workload}-t{threads}'
                 cpus = ','.join(str(c) for c in sorted(cpus_for(threads)))  # external mask: in-process pinning leaves existing pools unlimited
-                steps.append(dict(name=name, group=group, save=True, core=workload in QENS and threads == 1, cmd=['taskset', '-c', cpus, *_pixi(
+                steps.append(dict(name=name, group=group, save=True, core=workload in QENS and threads == 1 and group != 'E', cmd=['taskset', '-c', cpus, *_pixi(
                     FAST_ENV, 'python', '-m', 'benchmarks.harness.compare', workload, '--base', base, *flags,
                     '--threads', str(threads), '--save', '{out}/' + name + '.json')]))
-    steps.append(dict(name='g2-dream', group='G2', expected_rows=1 + 3 * (3 * 2 + 1), cmd=['taskset', '-c', '0', *_pixi(
+    steps.append(dict(name='g2-dream', group='G2', core=False, expected_rows=1 + 3 * (3 * 2 + 1), cmd=['taskset', '-c', '0', *_pixi(
         FAST_ENV, 'python', '-m', 'benchmarks.harness.dream_g2', '{out}/g2-dream.jsonl', '--repeats', '3')]))
     for workload in ('qens-10', 'qens-40', 'quadratic', 'gaussian', 'synthetic-100'):
         steps.append(dict(name=f'c-lmfit-overhead-{workload}', group='C', core=workload.startswith('qens'),
                           cmd=_pixi(FAST_ENV, 'python', '-m', 'benchmarks.harness.lmfit_overhead', workload)))
-    for module, core in (('threads_i', True), ('independent_fits_i', True), ('threaded_jacobian_i', False)):
+    for module, core in (('threads_i', False), ('independent_fits_i', False), ('threaded_jacobian_i', False)):
         steps.append(dict(name=f'i-{module}', group='I', core=core, cmd=_pixi(FAST_ENV, 'python', '-m', f'benchmarks.harness.{module}', '{out}/i-' + module + '.jsonl')))
     for step, extra, core in D_STEPS:
         mode = step.split('_')[0]
@@ -158,7 +158,7 @@ def main() -> None:
     parser.add_argument('--base', default='../easyscience-core-develop', help='develop worktree for the A/B comparisons')
     parser.add_argument('--only', nargs='*', default=[], help='groups: A B X E J C D FG G2 H I')
     parser.add_argument('--skip', nargs='*', default=[])
-    parser.add_argument('--full', action='store_true', help='also the generic workloads, 12-CPU comparisons, Test H, FG and the OpenMP steps')
+    parser.add_argument('--full', action='store_true', help='also the generic workloads, 12-CPU comparisons, Tests D, E, FG, G2, H and I')
     parser.add_argument('--dry-run', action='store_true', help='print the commands; run nothing')
     args = parser.parse_args()
     run_steps(select(build_steps(args.base), args.only, args.skip, args.full), args.out, args.dry_run)
