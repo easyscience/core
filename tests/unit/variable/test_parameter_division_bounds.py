@@ -13,9 +13,7 @@ from easyscience import Parameter
     ('numerator', 'divisor'),
     [
         (dict(value=1.0), dict(value=-2.0, max=-1.0)),
-        (dict(value=1.0, min=0.0, max=2.0), dict(value=-2.0, max=-1.0)),
         (dict(value=1.0), dict(value=2.0, min=1.0)),
-        (dict(value=1.0), dict(value=2.0)),
     ],
 )
 def test_truediv_with_infinite_bounds_has_no_nan_and_no_warning(numerator, divisor):

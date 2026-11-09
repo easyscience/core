@@ -21,7 +21,11 @@ from .descriptor_number import notify_observers
 
 
 def _bound_quotient(numerator: float, denominator: float) -> float:
-    """Quotient of two interval bounds; ``inf / inf`` takes the sign of the limit instead of NaN (widens, never narrows)."""
+    """
+    Quotient of two interval bounds.
+
+    ``inf / inf`` takes the sign of the limit instead of NaN, which widens the interval and never narrows it.
+    """
     if np.isinf(numerator) and np.isinf(denominator):
         return float(np.sign(numerator) * np.sign(denominator) * np.inf)
     return numerator / denominator
