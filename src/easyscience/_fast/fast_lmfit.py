@@ -71,6 +71,7 @@ class FastLMFit(LMFit):
         )
         argument_names = [PARAMETER_PREFIX + str(key) for key in self._cached_pars]
         view = array.values
+        view.flags.writeable = False  # a model that writes to p would silently change what lmfit believes it evaluated
         n = len(argument_names)
         self._array = array  # kept for engines that drive the vector directly (scipy_engine)
 
