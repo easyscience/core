@@ -143,6 +143,8 @@ class FastDescriptorArray(DescriptorBase):
             url=url,
             display_name=display_name,
         )
+        # A generated name is not an explicit one: `to_dict` must omit it so `from_dict(to_dict())` gets a fresh name.
+        self._default_unique_name = unique_name is None
 
         # Call convert_unit during initialization to ensure that the unit has no numbers in it, and to ensure unit consistency.
         if self.unit is not None:

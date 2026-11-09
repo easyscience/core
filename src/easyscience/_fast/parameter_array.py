@@ -116,7 +116,17 @@ class ParameterArray(FastDescriptorArray):
         elif len(names) != shape[0]:
             raise ValueError(f'`names` needs {shape[0]} entries, got {len(names)}.')
         self._names = tuple(str(n) for n in names)
+        for array in (self._min, self._max, self._free):
+            array.flags.writeable = False  # the properties hand out these arrays, so a caller cannot change them
         self._bounds_ready = True
+
+    @FastDescriptorArray.value.setter
+    def value(self, value: list | np.ndarray) -> None:
+        """Set all values; unlike :meth:`set_values` this raises instead of clamping, and rejects NaN."""
+        new = np.asarray(value, dtype=np.float64)
+        if new.shape == self._array.values.shape and not np.all((new >= self._min) & (new <= self._max)):
+            raise ValueError('`value` must lie within [min, max] and can not be NaN.')
+        FastDescriptorArray.value.fset(self, value)
 
     @property
     def values(self) -> np.ndarray:
@@ -154,7 +164,7 @@ class ParameterArray(FastDescriptorArray):
 
         Elements with ``free == False`` keep their value (and ``variances`` are not touched).
 
-        NaN passes through unchanged; infinities clamp to the bound.
+        NaN passes through unchanged; an infinity clamps to a finite bound, and stays infinite where the bound is infinite.
 
         Raises
         ------
