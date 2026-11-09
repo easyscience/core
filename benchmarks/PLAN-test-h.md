@@ -19,7 +19,7 @@ DREAM uses the bounds). Parameters with infinite bounds are out of scope for Dyn
 
 ## Candidates
 1. `dream_stock`: today's `DreamSampler`. 2. `dream_fast`: `FastDreamSampler` (Test G; 1.34x on 10 parameters).
-3. **Dynesty** (nested sampling, `NestedSampler` static, `rwalk`/`slice` per dimension; also returns the evidence, which DREAM cannot).
+3. **Dynesty** (nested sampling, `NestedSampler` static, `sample='auto'`, which picks the move by dimension; also returns the evidence, which DREAM cannot).
 4. **PyMC**, gradient-free step only (`DEMetropolisZ`, the DREAM relative), the model wrapped as a black box (`pytensor` `Op` around
    the native function). **NUTS is out of scope for generic EasyScience models**: it needs the model as a `pytensor` graph; an
    EasyScience fit function is arbitrary NumPy. A NUTS row would apply only to hand-written models (and the two linear workloads
@@ -28,7 +28,7 @@ DREAM uses the bounds). Parameters with infinite bounds are out of scope for Dyn
 ## Metrics (one row per backend x workload x repeat)
 - Accuracy: `|mean_est - mean_exact| / sigma_exact` (max over parameters) and `std_est / std_exact` (min and max over parameters).
 - Cost: wall seconds (after a discarded warm-up run: numba/pytensor compile), model evaluations (a wrapper counts calls).
-- Efficiency: effective sample size (ESS) per second. ESS from our own autocorrelation estimator (Geyer initial positive sequence, a
+- Efficiency (planned, NOT reported in the results: the criterion is time to accuracy; Dynesty's Kish ESS and the MCMC ESS are different quantities and not comparable): effective sample size (ESS) per second. ESS from our own autocorrelation estimator (Geyer initial positive sequence, a
   small tested function; no `arviz`) for chain samplers; Kish ESS `(sum w)^2 / sum w^2` for Dynesty weights.
 - Dynesty only: log-evidence with its error (reported, no counterpart to compare).
 - System state and threads recorded in every row, process pinned to one CPU (`taskset -c 0`), same as F and G.
@@ -53,7 +53,7 @@ PyMC and Dynesty are large new dependencies; they would live in `fast-spike` onl
 3. Runner `benchmarks/harness/sampling_h.py`, a budget-search mode, then the measured run.
 
 ## Results (2026-11-08; one CPU via `taskset -c 0`, AC power, `performance` profile and governor, 3 seeds, budget doubled until 2 of 3 seeds meet the criterion)
-Raw rows: `benchmarks/results/test-h-main.jsonl` (quadratic, synthetic-10; the gaussian rows in this file are INVALID, see below) and `benchmarks/results/test-h-gaussian.jsonl` (gaussian, rerun).
+Raw rows: `benchmarks/results/test-h-main.jsonl` (quadratic, synthetic-10; the invalid first-run gaussian rows were removed from this file, see Errors) and `benchmarks/results/test-h-gaussian.jsonl` (gaussian, rerun).
 Median seconds to the criterion (mean within 0.1 sigma, std within 10%):
 
 | Workload | dream_stock | dream_fast | dynesty | pymc (DEMetropolisZ) |
@@ -64,12 +64,13 @@ Median seconds to the criterion (mean within 0.1 sigma, std within 10%):
 
 Gaussian reference: long DREAM and long Dynesty runs agree to 0.016 sigma in mean and std ratio 0.993–1.004.
 
-**Criterion (under half of dream_fast's time on at least 2 of 3 workloads): no backend passes on any workload.** Dynesty is about 12x slower than dream_fast at 10 parameters; PyMC about 1.8x slower. dream_fast vs dream_stock: equal at 3 parameters, 1.9x at 10 (single seed ladder; the ladder is coarse, steps of 2x).
+**Criterion (under half of dream_fast's time on at least 2 of 3 workloads): no backend passes on any workload.** Dynesty is about 12x slower than dream_fast at 10 parameters; PyMC about 1.8x slower. dream_fast vs dream_stock: equal at 3 parameters; at 10 parameters 1.34x at equal draws (16000 draws: 2.56 s against 1.91 s, the same as Test G). The 3.67 s against 1.91 s in the table is not a speed ratio: dream_stock met the criterion only at 32000 draws (1 of 3 seeds passed at 16000), dream_fast at 16000, so the table mixes speed with the noise of the 2x budget ladder.
 Dynesty also returns the evidence (logz), which DREAM cannot; not compared here.
 
 ## Errors and limits
 - First run's gaussian rows were invalid: `set_long_run_reference` did not normalise DREAM weights (reference std about 1e9 too large). Fixed, test added, gaussian rerun; only the rerun is used.
 - Budget ladders are 2x steps and 3 seeds: differences under about 2x between dream_stock, dream_fast and pymc on 3 parameters are within the ladder resolution.
+- Times include setup. PyMC builds and compiles its model inside the timed call: going from 500 to 1000 draws adds only 0.08 s, so about 0.34 s of the 0.42 s at 500 draws is fixed. On the 3-parameter workloads that is most of PyMC's time. DREAM's setup (building the BUMPS problem) is smaller but also included; Dynesty has none.
 - Quadratic and gaussian pass at the first rung for Dynesty, so its time there is an upper bound only.
 - PyMC: gradient-free step only. NUTS (needs a pytensor graph) was not measured. PyMC and Dynesty give one chain here; no convergence diagnostics beyond the accuracy criterion.
 - Only 3 and 10 parameters. Behaviour at 100+ parameters is unmeasured.

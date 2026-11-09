@@ -34,7 +34,13 @@ def cpus_for(threads: int, n_cpus: int | None = None) -> set[int]:
 
 @contextlib.contextmanager
 def pinned(threads: int | None):
-    """Pin the process to ``cpus_for(threads)`` inside the block and restore the old mask afterwards; ``None`` does nothing."""
+    """
+    Pin the calling thread to ``cpus_for(threads)`` inside the block and restore its mask afterwards; ``None`` does nothing.
+
+    On Linux ``sched_setaffinity(0, ...)`` sets the mask of the calling thread only. Threads created later inherit it (and keep
+    it after the block ends); threads that already exist, such as an OpenMP, numba or Scipp pool created earlier, are not
+    limited. To control those, pin once before they start (``taskset`` or at process start, as ``run_d`` does).
+    """
     original = os.sched_getaffinity(0)
     if threads is not None:
         os.sched_setaffinity(0, cpus_for(threads) & original or original)

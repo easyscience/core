@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from benchmarks.harness.system_state import NotOnWallPower
+from benchmarks.harness.system_state import cpus_for
 from benchmarks.harness.system_state import require_wall_power
 from benchmarks.harness.system_state import system_snapshot
 
@@ -27,7 +28,7 @@ COMPARE_WORKLOADS = ('synthetic-10', 'synthetic-100', 'synthetic-1000', 'depende
                      'multi-4', 'multi-64', 'quadratic', 'gaussian', 'qens-10', 'qens-40')
 COMPARE_FLAGS = {'B': ['--fast'], 'X': ['--legacy-fast'], 'B-scipy': ['--scipy'], 'X-scipy': ['--legacy-scipy'], 'E': ['--fast-names']}
 COMPARE_THREADS = (1, 12)  # serial and every CPU: the Scipp-based workloads differ between them
-D_STEPS = (('share', []), ('eval_t1', ['--threads', '1']), ('eval_t6', ['--threads', '6']), ('eval_t12', ['--threads', '12']),
+D_STEPS = (('probe_t1', ['--threads', '1']), ('probe_t6', ['--threads', '6']), ('probe_t12', ['--threads', '12']), ('share', []), ('eval_t1', ['--threads', '1']), ('eval_t6', ['--threads', '6']), ('eval_t12', ['--threads', '12']),
            ('fit', []), ('lmfit', []))
 
 
@@ -61,6 +62,11 @@ def build_steps(base: str) -> list[dict]:
         SAMPLING_ENV, 'python', '-m', 'benchmarks.harness.sampling_h', '{out}/h-sampling.jsonl', '--seeds', '3')]))
     for module in ('threads_i', 'independent_fits_i', 'threaded_jacobian_i'):
         steps.append(dict(name=f'i-{module}', group='I', cmd=_pixi(FAST_ENV, 'python', '-m', f'benchmarks.harness.{module}', '{out}/i-' + module + '.jsonl')))
+    for n in (1, 6, 12):  # OpenMP teams are limited by an external CPU mask, never by in-process pinning
+        cpus = ','.join(str(c) for c in sorted(cpus_for(n)))
+        steps.append(dict(name=f'i-jacobian-openmp-cpus{n}', group='I', cmd=['taskset', '-c', cpus, *_pixi(
+            FAST_ENV, 'python', '-m', 'benchmarks.harness.threaded_jacobian_i', '{out}/i-jacobian-openmp-cpus' + str(n) + '.jsonl',
+            '--forms', 'cython_exact_openmp', '--workers', '1', '2', '4', '--cells', '11,10000', '33,10000')]))
     return steps
 
 

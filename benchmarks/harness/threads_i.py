@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import statistics
 import time
 from collections.abc import Callable
@@ -20,7 +19,7 @@ import numba
 import numpy as np
 
 from benchmarks.spikes.d_compiled.forms import FORMS
-from benchmarks.spikes.d_compiled.run_d import cpus_for
+from benchmarks.harness.system_state import pinned
 
 THREAD_COUNTS = (1, 2, 4, 6, 12)
 
@@ -29,16 +28,14 @@ def thread_scaling(
     call: Callable[[], object], total_calls: int, thread_counts=THREAD_COUNTS, repeats: int = 3
 ) -> list[dict]:
     """
-    Run ``call`` ``total_calls`` times split over ``n`` pool threads for each ``n``; the process is pinned to ``n`` CPUs
-    (one per physical core first, as in Test D) while it runs and its CPU mask is restored afterwards.
+    Run ``call`` ``total_calls`` times split over ``n`` pool threads for each ``n``; the calling thread is pinned to ``n`` CPUs
+    (one per physical core first, as in Test D) while the pool runs, so the pool threads inherit that mask.
 
     Returns one row per thread count: median ``seconds``, ``speedup`` against the first row, ``efficiency = speedup / threads``.
     """
-    original = os.sched_getaffinity(0)
     rows = []
-    try:
-        for n in thread_counts:
-            os.sched_setaffinity(0, cpus_for(n) & original or original)  # pool threads inherit the mask set before they start
+    for n in thread_counts:
+        with pinned(n):  # pool threads are created inside the block and inherit the mask
             shares = [total_calls // n + (i < total_calls % n) for i in range(n)]
 
             def work(count):
@@ -51,9 +48,7 @@ def thread_scaling(
                     start = time.perf_counter()
                     list(pool.map(work, shares))
                     times.append(time.perf_counter() - start)
-            rows.append(dict(threads=n, seconds=statistics.median(times)))
-    finally:
-        os.sched_setaffinity(0, original)
+        rows.append(dict(threads=n, seconds=statistics.median(times)))
     for row in rows:
         row['speedup'] = rows[0]['seconds'] / row['seconds']
         row['efficiency'] = row['speedup'] / row['threads']

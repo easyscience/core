@@ -67,3 +67,19 @@ def test_pool_fit_probe_reports_zero_mismatches_for_private_state_and_counts_for
     assert out['bare_mismatches'] == 0 and out['bare_errors'] == 0
     assert set(out) == {'bare_mismatches', 'bare_errors', 'prebuilt_mismatches', 'prebuilt_errors'}
     assert out['prebuilt_mismatches'] >= 0 and out['prebuilt_errors'] >= 0  # a hazard count, like the unit probe
+
+
+def test_pool_fit_probe_keeps_the_error_when_a_driver_raises(monkeypatch):
+    import benchmarks.harness.independent_fits_i as fits
+    from benchmarks.harness.races import pool_fit_probe
+
+    original = fits.fit_bare
+
+    def broken(energy, y, sigma, workers):
+        if workers > 1:
+            raise RuntimeError('boom')
+        return original(energy, y, sigma, 1)
+
+    monkeypatch.setattr(fits, 'fit_bare', broken)
+    out = pool_fit_probe(n_q=4, workers=2)
+    assert out['bare_errors'] == 1 and 'boom' in out['error_details']['bare']

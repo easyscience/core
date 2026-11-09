@@ -67,7 +67,7 @@ def pool_fit_probe(n_q: int = 24, workers: int = 8) -> dict[str, int]:
     from benchmarks.harness.scipp_curve_fit import make_data
 
     energy, y, sigma, _ = make_data(n_q)
-    out = {}
+    out, details = {}, {}
     old = sys.getswitchinterval()
     sys.setswitchinterval(1e-6)
     try:
@@ -77,11 +77,13 @@ def pool_fit_probe(n_q: int = 24, workers: int = 8) -> dict[str, int]:
                 pooled = driver(energy, y, sigma, workers=workers)
                 out[f'{name}_mismatches'] = int(np.sum(~np.isclose(pooled, serial, rtol=1e-12, atol=0.0)))
                 out[f'{name}_errors'] = 0
-            except Exception:  # a hazard probe: count it, do not stop
+            except Exception as error:  # a hazard probe: count it and keep what happened, do not stop
                 out[f'{name}_mismatches'], out[f'{name}_errors'] = 0, 1
+                details[name] = repr(error)
     finally:
         sys.setswitchinterval(old)
-    return {k: out[k] for k in ('bare_mismatches', 'bare_errors', 'prebuilt_mismatches', 'prebuilt_errors')}
+    result = {k: out[k] for k in ('bare_mismatches', 'bare_errors', 'prebuilt_mismatches', 'prebuilt_errors')}
+    return {**result, 'error_details': details} if details else result
 
 
 def main() -> None:

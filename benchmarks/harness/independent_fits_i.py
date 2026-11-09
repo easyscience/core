@@ -9,14 +9,14 @@ Two drivers, each run with 1 worker (the serial reference) and with a pool:
 * ``prebuilt``: ``ScipyFitter.fit`` on fitters built serially first (the global object registry is shared), then ``fit`` in threads.
   Fitted values are read from each fit's own ``Parameter`` objects, which are private to that fitter.
 
-The process is pinned to ``workers`` CPUs while a driver runs (one per physical core first, as in Test D).
+The calling thread is pinned to ``workers`` CPUs while a driver runs (one per physical core first, as in Test D); the pool
+threads are created inside and inherit the mask.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import statistics
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -27,7 +27,7 @@ from scipy.optimize import least_squares
 from benchmarks.harness.scipp_curve_fit import START
 from benchmarks.harness.scipp_curve_fit import make_data
 from benchmarks.harness.scipp_curve_fit import numpy_model
-from benchmarks.spikes.d_compiled.run_d import cpus_for
+from benchmarks.harness.system_state import pinned
 from easyscience import Parameter
 from easyscience._fast.scipy_engine import ScipyFitter
 from easyscience.base_classes import ModelBase
@@ -84,17 +84,10 @@ def fit_prebuilt(energy, y, sigma, workers: int) -> np.ndarray:
 DRIVERS = {'bare': fit_bare, 'prebuilt': fit_prebuilt}
 
 
-def _pinned(workers: int, call):
-    original = os.sched_getaffinity(0)
-    os.sched_setaffinity(0, cpus_for(workers) & original or original)
-    try:
-        return call()
-    finally:
-        os.sched_setaffinity(0, original)
-
-
 def measure(n_q: int, worker_counts=(1, 2, 4, 6, 12), repeats: int = 5) -> list[dict]:
     """One row per driver and worker count: median seconds, speedup against 1 worker, equality with the 1-worker result."""
+    if worker_counts[0] != 1:
+        raise ValueError(f"worker_counts must start with 1 (the serial reference), got {worker_counts!r}")
     energy, y, sigma, _ = make_data(n_q)
     rows = []
     for name, driver in DRIVERS.items():
@@ -103,7 +96,8 @@ def measure(n_q: int, worker_counts=(1, 2, 4, 6, 12), repeats: int = 5) -> list[
             times, values = [], None
             for _ in range(repeats):
                 start = time.perf_counter()
-                values = _pinned(workers, lambda: driver(energy, y, sigma, workers))
+                with pinned(workers):
+                    values = driver(energy, y, sigma, workers)
                 times.append(time.perf_counter() - start)
             reference = values if reference is None else reference
             median = statistics.median(times)

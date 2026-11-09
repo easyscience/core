@@ -69,3 +69,11 @@ def test_measure_rows_have_speedup_against_the_builtin_fit_and_an_equal_flag():
     assert [r['workers'] for r in rows] == [0, 1, 2]  # 0 = scipy's built-in differences
     assert rows[0]['speedup'] == pytest.approx(1.0)
     assert all(r['equal'] is True for r in rows)
+
+
+def test_forms_that_start_their_own_thread_team_are_not_in_the_in_process_loop():
+    from benchmarks.harness.threaded_jacobian_i import ALL_FORMS
+    from benchmarks.harness.threaded_jacobian_i import OWN_POOL_FORMS
+
+    assert not set(OWN_POOL_FORMS) & set(FORMS_NOGIL)
+    assert set(OWN_POOL_FORMS) <= set(ALL_FORMS)

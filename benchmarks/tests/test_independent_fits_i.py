@@ -64,3 +64,8 @@ def test_measure_rows_have_equal_flag_and_speedup_against_serial_of_the_same_kin
         assert r['equal'] is True
         if r['workers'] == 1:
             assert r['speedup'] == pytest.approx(1.0)
+
+
+def test_measure_refuses_a_worker_list_that_does_not_start_with_the_serial_reference():
+    with pytest.raises(ValueError, match='start with 1'):
+        measure(n_q=4, worker_counts=(2, 4), repeats=1)

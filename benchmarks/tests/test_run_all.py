@@ -52,3 +52,10 @@ def test_a_failing_step_stops_the_run_and_leaves_no_done_marker(tmp_path, monkey
     with pytest.raises(SystemExit):
         run_all.run_steps(steps, tmp_path, dry_run=False)
     assert not (tmp_path / 'bad.done').exists() and not (tmp_path / 'next.done').exists()
+
+
+def test_thread_pinning_is_verified_by_probe_steps_and_openmp_runs_under_taskset():
+    steps = {s['name']: s for s in run_all.build_steps(base='b')}
+    assert {'d-probe_t1', 'd-probe_t6', 'd-probe_t12'} <= set(steps)
+    openmp = steps['i-jacobian-openmp-cpus6']['cmd']
+    assert openmp[:3] == ['taskset', '-c', '0,2,4,6,8,10'] and 'cython_exact_openmp' in openmp

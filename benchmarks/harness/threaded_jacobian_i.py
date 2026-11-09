@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from scipy.optimize import least_squares
 
-from benchmarks.harness.independent_fits_i import _pinned
+from benchmarks.harness.system_state import pinned
 from benchmarks.harness.threads_i import _numba_nogil
 from benchmarks.spikes.d_compiled.forms import FORMS
 from benchmarks.spikes.d_compiled.run_d import SIGMA
@@ -30,8 +30,12 @@ from benchmarks.spikes.d_compiled.run_d import max_nfev
 
 FORMS_NOGIL = {
     'numba_nogil': lambda x, p: _numba_nogil(np.asarray(x, dtype=np.float64), np.ascontiguousarray(p, dtype=np.float64)),
-    **{name: FORMS[name] for name in ('numpy_loop', 'cython_exact', 'cython_exact_openmp', 'numba_fastmath')},
+    **{name: FORMS[name] for name in ('numpy_loop', 'cython_exact', 'numba_fastmath')},
 }
+# Forms that start their own thread team. In-process pinning does not limit a team created before the pin (the warm-up call
+# creates it), so these run only in a process started under ``taskset`` (see ``run_all``), never in the in-process loop.
+OWN_POOL_FORMS = {'cython_exact_openmp': FORMS['cython_exact_openmp']}
+ALL_FORMS = {**FORMS_NOGIL, **OWN_POOL_FORMS}
 CACHE_SIZE = 8  # recent residual evaluations kept so the Jacobian does not recompute f(x0)
 
 
@@ -102,15 +106,14 @@ def measure(k: int, n: int, forms=tuple(FORMS_NOGIL), worker_counts=(1, 2, 4, 6,
     x, y, start = _data(k, n)
     rows = []
     for name in forms:
-        function = FORMS_NOGIL[name]
+        function = ALL_FORMS[name]
         function(x, start)  # compile / warm up outside the timings
         reference, baseline = None, None
         for workers in (0, *worker_counts):
-            runs = [
-                _pinned(max(workers, 1), (lambda: fit_builtin(function, x, y, start)) if workers == 0
-                        else (lambda w=workers: fit_threaded(function, x, y, start, w)))
-                for _ in range(repeats)
-            ]
+            runs = []
+            for _ in range(repeats):
+                with pinned(max(workers, 1)):
+                    runs.append(fit_builtin(function, x, y, start) if workers == 0 else fit_threaded(function, x, y, start, workers))
             times = [r['time_s'] for r in runs]
             last = runs[-1]
             reference = {**last, 'name': name} if reference is None else reference
@@ -130,10 +133,11 @@ def main() -> None:
     parser.add_argument('--cells', nargs='+', default=['11,10000', '33,10000', '11,100000'])
     parser.add_argument('--workers', type=int, nargs='+', default=[1, 2, 4, 6, 12])
     parser.add_argument('--repeats', type=int, default=3)
+    parser.add_argument('--forms', nargs='+', default=list(FORMS_NOGIL), choices=sorted(ALL_FORMS))
     args = parser.parse_args()
     for cell in args.cells:
         k, n = (int(v) for v in cell.split(','))
-        for row in measure(k, n, worker_counts=tuple(args.workers), repeats=args.repeats):
+        for row in measure(k, n, forms=tuple(args.forms), worker_counts=tuple(args.workers), repeats=args.repeats):
             with open(args.out, 'a') as handle:
                 handle.write(json.dumps(row) + '\n')
             print(row['form'], k, n, row['workers'], f"{row['median_s']:.4g} s", f"speedup {row['speedup']:.2f}", row['equal'], flush=True)
