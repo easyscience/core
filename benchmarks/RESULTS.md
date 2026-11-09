@@ -494,27 +494,28 @@ small spectra (160 points).
 ## Test K: grouped finite-difference Jacobian on QENS (2026-11-09, quick local run, one CPU, equality gate passed; plan: `PLAN-test-k.md`)
 
 `compare.py --sparse-jacobian`: native model through the scipy engine, the Jacobian built by perturbing all parameters that no spectrum shares
-in one model call (4 calls per Jacobian on `qens-10` and `qens-40` instead of 14 and 44). The declared parameter-to-spectrum pattern is checked at
-every fit start (a wrong pattern raises instead of giving a wrong fit; about 8 extra model calls, included in the times below). Raw files: `results/test-k/`.
-chi2 equal to `develop` to 6 digits on all three.
+in one model call (4 calls per Jacobian on `qens-10` and `qens-40` instead of 14 and 44; the `trf` fallback uses it too, with bounds-aware steps).
+The declared parameter-to-spectrum pattern is checked at every fit start, at two points (a wrong pattern raises instead of giving a wrong fit;
+about 14 extra model calls, included in the times below). Raw files: `results/test-k/`. chi2 equal to `develop` to 6 digits on all three.
 
 | workload | develop (s) | K (s) | K vs develop | recorded B (lmfit) (s) | recorded B-scipy (s) | K vs B-scipy | K vs B |
 |---|---|---|---|---|---|---|---|
-| qens-10 | 0.179 | 0.038 | 4.68x | 0.047 | 0.050 | 1.30x | 1.22x |
-| qens-40 | 1.506 | 0.212 | 7.09x | 0.468 | 0.537 | 2.53x | 2.20x |
-| qens-qtb-40 (stress case) | 4.407 | 1.608 | 2.74x | 1.287 | 2.505 | 1.56x | 0.80x |
+| qens-10 | 0.178 | 0.041 | 4.35x | 0.047 | 0.050 | 1.22x | 1.14x |
+| qens-40 | 1.420 | 0.229 | 6.21x | 0.468 | 0.537 | 2.34x | 2.04x |
+| qens-qtb-40 (stress case) | 4.562 | 0.749 | 6.09x | 1.287 | 2.505 | 3.35x | 1.72x |
 
-Pass bar (written before any number): >= 1.3x over the recorded `B-scipy` on `qens-40` and `qens-qtb-40`, not slower on `qens-10`: met on all three. Model-call count
-per Jacobian = groups + 1 is asserted in `tests/unit/fast/test_grouped_jacobian.py`. (An earlier run without the pattern check gave 5.32x / 7.14x / 2.80x; the check costs
-about 10% on qens-10 and 1-4% on the larger fits.) The `B` and `B-scipy` columns are the earlier recorded runs, not interleaved with this one.
+Pass bar (written before any number): >= 1.3x over the recorded `B-scipy` on `qens-40` and `qens-qtb-40`, not slower on `qens-10`: met on all three
+(2.34x, 3.35x; `qens-10` 1.22x, not slower). Model-call count per Jacobian = groups + 1 is asserted in `tests/unit/fast/test_grouped_jacobian.py`.
+The `B` and `B-scipy` columns are earlier recorded runs, not interleaved with this one. Earlier variants of this run: without any pattern check
+5.32x / 7.14x / 2.80x; with a one-point check 4.68x / 7.09x / 2.74x (`qens-qtb-40` then fell back to `trf` without the grouped Jacobian). The two-point
+check costs about 12% on `qens-40` (7.09x -> 6.21x) and 7% on `qens-10`.
 
 Reading:
-1. On `qens-10` and `qens-40` the engine stays on `lm`, takes 6 iterations, and the whole fit is 4.7x and 7.1x faster than `develop`, and 1.2x and 2.2x faster
-   than the lmfit fast path.
-2. `qens-qtb-40` (45 parameters, 40 spectra on a Q x T x B grid; the developer notes it is not a realistic analysis case, dimensionality reduction would come first) does not benefit from the
-   grouped Jacobian: the engine's `lm` result leaves the bounds there, so the fit falls back to `trf` (checked with `method_used`), which still uses scipy's own differences.
-   The 1.56x over `B-scipy` is the cheaper failed `lm` attempt only, and K is slower than `B`. Passing the grouped Jacobian to the `trf` branch is the next step (untested).
-3. Declared patterns are checked against probing in `benchmarks/tests/test_workloads.py` and, for every fit, by `check_pattern` (a randomised prediction test per spectrum, then a dense
-   check that names the columns); a per-spectrum parameter such as a background adds one group, not one per spectrum. The runtime check only sees the start point: a dependence whose
-   derivative vanishes there is not detected.
+1. On `qens-10` and `qens-40` the engine stays on `lm` (6 iterations); the fit is 4.4x and 6.2x faster than `develop` and 1.1x and 2.0x faster than the lmfit fast path.
+2. `qens-qtb-40` (45 parameters, 40 spectra on a Q x T x B grid; not a realistic analysis case according to the developer, dimensionality reduction would come first):
+   the `lm` result leaves the bounds, the fit runs on `trf` (checked with `method_used`), and with the grouped Jacobian there it is 6.1x faster than `develop`
+   and 1.7x faster than the lmfit fast path, up from 2.7x before the `trf` branch used it.
+3. Declared patterns are checked against probing in `benchmarks/tests/test_workloads.py` and for every fit by `check_pattern` (a randomised per-spectrum prediction test at the
+   start and at one random in-bounds point, then a dense check that names the columns). A dependence that vanishes at both points is not detected. A per-spectrum
+   parameter such as a background adds one group, not one per spectrum.
 4. `n_evaluations` (scipy's `nfev`) excludes the Jacobian's model calls, so evaluation counts are not comparable between K and other runs.

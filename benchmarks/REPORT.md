@@ -92,7 +92,7 @@ Ordered by value for `dynamics-lib` per unit of risk. Items 1-3 need no new rese
    same machinery then needs no asteval. This is the 3.6-3.8x path and the natural target for new code.
 4. **Investigate the scipy engine on QENS** (profile `ScipyFitter` around `least_squares`), then offer it as an optional engine for large
    dependent-free fits (10x at 1000 parameters). Do not make it the default until the QENS result is understood.
-5. **Reduce the number of model calls**: grouped finite-difference Jacobian (Test K, measured): 4.7x / 7.1x over develop on qens-10 / -40, 2.7x on qens-qtb-40 (a stress case; falls back to `trf`, where it is not yet used), with a per-fit check that refuses a wrong pattern. Native models only; the parameter-to-spectrum pattern is declared by the model.
+5. **Reduce the number of model calls**: grouped finite-difference Jacobian (Test K, measured): 4.4x / 6.2x over develop on qens-10 / -40, 6.1x on qens-qtb-40 (a stress case), with a per-fit check that refuses a wrong pattern. Native models only; the parameter-to-spectrum pattern is declared by the model.
 6. **`ParameterArray` / `DescriptorArray` as the parameter store** for `dynamics-lib` (Test A: 225x cheaper writes), after the audit's picklability finding.
 7. **Threads only for large models** (D: opt-in threaded exact kernels), and not before 5; the Amdahl ceiling on QENS is 1.4-2.6x.
 8. **Test J**: decide between shipping the patch (1.3-1.45x per operation, 1.08-1.17x on fits) and shipping only the `try/finally` correctness fix (item 0).
