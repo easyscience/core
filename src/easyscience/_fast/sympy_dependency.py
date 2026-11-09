@@ -214,8 +214,18 @@ def compile_ast_values(expression: str, names: Sequence[str]) -> Callable[..., f
     return eval(compile(module, '<dependency>', 'eval'), {'__builtins__': {}, **_NUMPY_FUNCTIONS, **_CONSTANTS, **_USER_FUNCTIONS})  # noqa: S307  # gated tree only
 
 
-def compile_sympy_values(expression: str, names: Sequence[str]) -> Callable[..., float]:
-    """Gate, then ``parse_expr`` with no builtins and ``lambdify`` to NumPy; same signature as ``compile_ast_values``."""
+def parse_to_sympy(expression: str, mapping: dict):
+    """
+    Gate, then parse ``expression`` with no builtins into a SymPy expression; each name is replaced by ``mapping[name]``.
+
+    ``mapping`` values are SymPy symbols or whole SymPy expressions, so a dependent can be written in terms of the
+    inputs of its inputs (this is how a shared ancestor is seen once, not twice).
+
+    Raises
+    ------
+    UnsafeExpression
+        If the gate refuses the expression or a name, or it contains a conditional (SymPy cannot take ``if``).
+    """
     import sympy  # imported here: sympy is only installed in the fast-spike environment
     from sympy.parsing.sympy_parser import parse_expr
 
@@ -224,15 +234,23 @@ def compile_sympy_values(expression: str, names: Sequence[str]) -> Callable[...,
         'cos': sympy.cos, 'tan': sympy.tan, 'arcsin': sympy.asin, 'arccos': sympy.acos, 'arctan': sympy.atan,
         'sinh': sympy.sinh, 'cosh': sympy.cosh, 'tanh': sympy.tanh, 'abs': sympy.Abs,
     }
-    tree = gate(expression, names)
+    tree = gate(expression, list(mapping))
     if any(isinstance(n, _CONDITIONAL_NODES) or (isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not)) for n in ast.walk(tree)):
         raise UnsafeExpression('conditionals are compiled by compile_ast_values only')
-    symbols = {name: sympy.Symbol(name) for name in names}
     custom = {name: sympy.Function(name) for name in _USER_FUNCTIONS}
-    constants = {'pi': sympy.pi, 'e': sympy.E}
     # parse_expr wraps numbers in Integer/Float/Rational calls, so those names must exist in its globals
     parse_globals = {'__builtins__': {}, 'Integer': sympy.Integer, 'Float': sympy.Float, 'Rational': sympy.Rational}
-    parsed = parse_expr(ast.unparse(tree.body), local_dict={**functions, **constants, **custom, **symbols}, global_dict=parse_globals)
+    local = {**functions, 'pi': sympy.pi, 'e': sympy.E, **custom, **mapping}
+    return parse_expr(ast.unparse(tree.body), local_dict=local, global_dict=parse_globals)
+
+
+def compile_sympy_values(expression: str, names: Sequence[str]) -> Callable[..., float]:
+    """Gate, then ``parse_expr`` with no builtins and ``lambdify`` to NumPy; same signature as ``compile_ast_values``."""
+    import sympy
+
+    gate(expression, names)  # a dict would hide duplicate names, so refuse them before the mapping is built
+    symbols = {name: sympy.Symbol(name) for name in names}
+    parsed = parse_to_sympy(expression, symbols)
     return sympy.lambdify(list(symbols.values()), parsed, modules=[dict(_USER_FUNCTIONS), 'numpy'])
 
 
@@ -251,19 +269,10 @@ def compile_variance(expression: str, names: Sequence[str]) -> Callable[..., flo
         If the gate refuses the expression or a name.
     """
     import sympy
-    from sympy.parsing.sympy_parser import parse_expr
 
-    tree = gate(expression, names)
+    gate(expression, names)
     symbols = [sympy.Symbol(name) for name in names]
-    functions = {
-        'sqrt': sympy.sqrt, 'exp': sympy.exp, 'log': sympy.log, 'log10': lambda v: sympy.log(v, 10), 'sin': sympy.sin,
-        'cos': sympy.cos, 'tan': sympy.tan, 'arcsin': sympy.asin, 'arccos': sympy.acos, 'arctan': sympy.atan,
-        'sinh': sympy.sinh, 'cosh': sympy.cosh, 'tanh': sympy.tanh, 'abs': sympy.Abs,
-    }
-    parse_globals = {'__builtins__': {}, 'Integer': sympy.Integer, 'Float': sympy.Float, 'Rational': sympy.Rational}
-    local = {**functions, 'pi': sympy.pi, 'e': sympy.E, **{name: sympy.Function(name) for name in _USER_FUNCTIONS},
-             **{s.name: s for s in symbols}}
-    parsed = parse_expr(ast.unparse(tree.body), local_dict=local, global_dict=parse_globals)
+    parsed = parse_to_sympy(expression, dict(zip(names, symbols)))
     # the gate refuses leading underscores, so no user name can clash with these
     variances = [sympy.Symbol(f'__var_{i}') for i in range(len(symbols))]
     total = sum(sympy.diff(parsed, s) ** 2 * v for s, v in zip(symbols, variances))

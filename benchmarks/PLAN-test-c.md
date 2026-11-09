@@ -23,7 +23,7 @@ Spec section 7. Written after the work, in the order it was done, so the ledger 
 7. **Derivatives** (`compile_variance`): first-order propagation from SymPy gradients. This is where SymPy earns its place, in
    correctness, not speed: for `hbar*D*Q**2/(1+D*Q**2*tau)` stock Parameter arithmetic gives variance 2.38e-5, the exact
    first-order value is 2.59e-6 (stock treats each repeated `D`, `Q**2` as independent). Compile cost ~300 ms per expression
-   (once), call 1.8 us. Not wired into the adapter: using it would change `Parameter.variance` results versus develop, which is a
-   behaviour change for the developer to decide. Inputs from one fit are correlated; covariance is not stored, so this too ignores it.
+   (once), call 1.8 us. Wired into the adapter after the 2026-11-09 ruling (`apply_exact_variances`, runs after the fit; handles chains and diamonds by
+   expanding each dependent down to its independent ancestors). Results differ from develop where an ancestor repeats, by design. Inputs from one fit are correlated; covariance is not stored, so this too ignores it.
 8. Security statement: the gate decides before anything is parsed by SymPy or compiled; symbol names are validated (a review found
    they were interpolated into source; fixed, lambda is built as an AST node). It cannot prove the absence of every bypass.

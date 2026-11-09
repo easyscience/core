@@ -22,6 +22,7 @@ from easyscience import global_object
 from easyscience._fast.scipy_engine import ScipyLeastSquares
 from easyscience._fast.sympy_dependency import UnsafeExpression
 from easyscience._fast.sympy_dependency import compile_ast_values
+from easyscience._fast.sympy_dependency import parse_to_sympy
 from easyscience._fast.parameter_array import ParameterArray
 from easyscience.fitting.engine_base import PARAMETER_PREFIX
 from easyscience.fitting.fitter import Fitter
@@ -114,6 +115,83 @@ def _verify(plan: list, free_values: list, dependents: list) -> str | None:
     return None
 
 
+_VARIANCE_FUNCTIONS: dict = {}  # canonical expression shape -> compiled g; QENS-like fits repeat one shape for every Q
+
+
+def _exact_variance_function(canonical, variable: tuple):
+    """``g(*values, *variances)`` for ``canonical`` over symbols ``x0..xn``, differentiating only the ``variable`` ones."""
+    import sympy
+
+    key = (sympy.srepr(canonical), variable)
+    if key not in _VARIANCE_FUNCTIONS:
+        symbols = [sympy.Symbol(f'x{i}') for i in range(len(variable))]
+        variances = [sympy.Symbol(f'v{i}') for i in range(len(variable))]
+        total = sum(
+            (sympy.diff(canonical, s) ** 2 * v for s, v, varies in zip(symbols, variances, variable) if varies), sympy.Integer(0)
+        )
+        _VARIANCE_FUNCTIONS[key] = sympy.lambdify(symbols + variances, total, modules='numpy')
+    return _VARIANCE_FUNCTIONS[key]
+
+
+def apply_exact_variances(free_parameters: list) -> None:
+    """
+    Overwrite the variance of every dependent downstream of ``free_parameters`` with the first-order propagation from
+    its *independent* ancestors, so a shared ancestor counts once (the diamond ``d = 2*m; e = 3*d + m`` gives
+    ``49 var(m)``; chaining Scipp operations gives ``37 var(m)`` because it treats ``d`` and ``m`` as independent).
+
+    Runs after the fit, when the public cascade has already set values and the stock variances. A dependent is left with the
+    stock variance (one log line) if it cannot be expressed in raw floats: a desired unit, inputs with different units,
+    an expression SymPy cannot take (conditionals) or no SymPy installed. Ancestors are treated as independent of each other:
+    ``Parameter`` stores no covariance, so correlations between parameters of one fit are not included.
+    """
+    log = global_object.log.getLogger('fitting.fast')
+    try:
+        import sympy  # only in the fast-spike environment
+    except ImportError:
+        log.info('SymPy is not installed: dependents keep the stock (Scipp) variance.')
+        return
+    dependents, queue = {}, [o for p in free_parameters for o in p._observers]
+    while queue:
+        observer = queue.pop()
+        if isinstance(observer, Parameter) and not observer.independent and observer.unique_name not in dependents:
+            dependents[observer.unique_name] = observer
+            queue.extend(observer._observers)
+    expressions: dict = {}  # unique_name -> (sympy expression, leaf parameters in order of first appearance) or None
+
+    def express(parameter):
+        if parameter.independent:
+            return sympy.Symbol(parameter.unique_name), [parameter]
+        if parameter.unique_name not in expressions:
+            expressions[parameter.unique_name] = None
+            sources = parameter._dependency_map
+            if parameter._desired_unit is None and len({str(s.unit) for s in sources.values()}) <= 1:
+                parts = {name: express(source) for name, source in sources.items()}
+                if all(part is not None for part in parts.values()):
+                    leaves = list({leaf.unique_name: leaf for _, ls in parts.values() for leaf in ls}.values())
+                    try:
+                        parsed = parse_to_sympy(parameter._clean_dependency_string, {n: e for n, (e, _) in parts.items()})
+                        expressions[parameter.unique_name] = (parsed, leaves)
+                    except UnsafeExpression:
+                        pass
+        return expressions[parameter.unique_name]
+
+    for dependent in dependents.values():
+        entry = express(dependent)
+        if entry is None:
+            log.info(f'{dependent.unique_name}: exact variance not available, keeping the stock variance.')
+            continue
+        expression, leaves = entry
+        if all(leaf.variance is None for leaf in leaves):
+            continue  # nothing to propagate; the stock result (None) is already right
+        symbols = [sympy.Symbol(leaf.unique_name) for leaf in leaves]
+        names = [sympy.Symbol(f'x{i}') for i in range(len(leaves))]
+        canonical = expression.xreplace(dict(zip(symbols, names)))
+        variable = tuple(bool(leaf.variance) for leaf in leaves)
+        function = _exact_variance_function(canonical, variable)
+        variances = [float(leaf.variance or 0.0) for leaf in leaves]
+        dependent._scalar.variance = float(function(*[float(leaf.value) for leaf in leaves], *variances))
+
+
 class LegacyFastLMFit(LMFit):
     """``LMFit`` that writes values straight into the scipp scalars when that is provably safe."""
 
@@ -162,6 +240,11 @@ class LegacyFastLMFit(LMFit):
 
         _fit_function.__signature__ = self._create_signature(self._cached_pars)
         return _fit_function
+
+    def fit(self, *args, **kwargs):
+        results = super().fit(*args, **kwargs)
+        apply_exact_variances(list({p.unique_name: p for p in self._object.get_free_parameters()}.values()))
+        return results
 
 
 class _LegacyFastMixin:
@@ -219,9 +302,12 @@ class LegacyScipyLM(ScipyLeastSquares):
                 f'Fast write path not used, fallback to the stock engine: {reason}.'
             )
             self._plan_entries = None
-            return LMFit.fit(self, *args, **kwargs)
-        self._plan_entries, self._free = plan, free
-        return super().fit(*args, **kwargs)
+            results = LMFit.fit(self, *args, **kwargs)
+        else:
+            self._plan_entries, self._free = plan, free
+            results = super().fit(*args, **kwargs)
+        apply_exact_variances(free)
+        return results
 
     def _generate_fit_function(self) -> Callable:
         if self._plan_entries is None:

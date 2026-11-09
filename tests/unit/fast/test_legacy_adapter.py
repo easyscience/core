@@ -124,7 +124,8 @@ def _equal_to_stock(**kwargs):
     for stock_p, fast_p in ((a._d, b._d), (a._e, b._e)):
         if stock_p is not None:
             assert fast_p.value == pytest.approx(stock_p.value, rel=1e-10)
-            assert fast_p.variance == pytest.approx(stock_p.variance, rel=1e-6)
+            if fast_p is not b._e:  # `e = 3*d + m` uses m twice: its variance is the exact one, see the diamond test below
+                assert fast_p.variance == pytest.approx(stock_p.variance, rel=1e-6)
             assert str(fast_p.unit) == str(stock_p.unit)
             assert (fast_p.min, fast_p.max) == pytest.approx((stock_p.min, stock_p.max))
     return fitter, a, b
@@ -200,3 +201,32 @@ def test_legacy_scipy_falls_back_to_stock_for_uncompilable_dependent():
 def test_legacy_scipy_does_not_cascade_per_evaluation():
     stock, fast = _update_calls(Fitter, chain=True), _update_calls(LegacyScipyFitter, chain=True)
     assert fast * 3 < stock, (stock, fast)
+
+
+def test_diamond_dependent_gets_the_exact_variance_not_the_stock_one():
+    # d = 2*m; e = 3*d + m = 7*m, so var(e) = 49 var(m). Scipp treats d and m as independent: 9*4 var(m) + var(m) = 37 var(m)
+    stock, fast, fitter, a, b = stock_and_fast(with_dependent=True, chain=True)
+    assert a._e.variance == pytest.approx(37 * a.m.variance, rel=1e-6)
+    assert b.m.variance == pytest.approx(a.m.variance, rel=1e-6)
+    assert b._e.variance == pytest.approx(49 * b.m.variance, rel=1e-6)
+    assert b._d.variance == pytest.approx(4 * b.m.variance, rel=1e-6)  # one appearance: exact equals stock
+
+
+def test_dependents_keep_the_stock_variance_when_the_exact_one_cannot_be_written(caplog):
+    logger = global_object.log.getLogger('fitting.fast')
+    logger.addHandler(caplog.handler)
+    logger.setLevel(logging.INFO)
+    try:
+        stock, fast, fitter, a, b = stock_and_fast(with_dependent=True, expression='m if m.value > 0 else -m', m0=-1.0)
+    finally:
+        logger.removeHandler(caplog.handler)
+    assert b._d.variance == pytest.approx(a._d.variance, rel=1e-6)
+    assert any('exact variance not available' in r.getMessage() for r in caplog.records)
+
+
+def test_dependent_without_any_input_variance_stays_without_variance():
+    model = Line(with_dependent=True)
+    from easyscience._fast.legacy_adapter import apply_exact_variances
+
+    apply_exact_variances([model.m, model._c])
+    assert model._d.variance is None
