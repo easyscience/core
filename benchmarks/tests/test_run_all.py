@@ -18,13 +18,22 @@ def test_all_tests_are_covered_by_at_least_one_step():
 
 
 def test_compare_steps_pin_threads_and_save_raw_results():
-    compare = [s for s in run_all.build_steps(base='b') if s['cmd'][5:7] == ['-m', 'benchmarks.harness.compare']]
+    compare = [s for s in run_all.build_steps(base='b') if 'benchmarks.harness.compare' in s['cmd']]
     assert compare and all('--threads' in s['cmd'] and '--save' in s['cmd'] for s in compare)
+
+
+def test_compare_steps_limit_the_cpus_from_outside_the_process():
+    """Measured on 2026-11-09: with only in-process pinning, 22 of 23 threads of a '--threads 1' run still had all 12 CPUs."""
+    for step in (s for s in run_all.build_steps(base='b') if 'benchmarks.harness.compare' in s['cmd']):
+        threads = int(step['cmd'][step['cmd'].index('--threads') + 1])
+        assert step['cmd'][:2] == ['taskset', '-c']
+        listed = step['cmd'][2].split(',')
+        assert len(listed) == threads and listed[0] == '0'
 
 
 def test_only_and_skip_filters_select_by_group():
     steps = run_all.build_steps(base='b')
-    assert {s['group'] for s in run_all.select(steps, only=['D', 'H'], skip=[])} == {'D', 'H'}
+    assert {s['group'] for s in run_all.select(steps, only=['D', 'H'], skip=[])} == {'D', 'H'}  # naming a group runs it completely
     assert 'I' not in {s['group'] for s in run_all.select(steps, only=[], skip=['I'])}
 
 
@@ -102,3 +111,15 @@ def test_stop_request_ends_the_run_after_killing_the_step(tmp_path, monkeypatch)
     with pytest.raises(SystemExit):
         run_all.run_steps(steps, tmp_path, dry_run=False)
     assert not (tmp_path / 'next.done').exists()
+
+
+def test_default_plan_is_qens_only_at_one_cpu_and_full_adds_the_rest():
+    steps = run_all.build_steps(base='b')
+    core = run_all.select(steps, only=[], skip=[])
+    names = [s['name'] for s in core]
+    compare = [n for n in names if n.startswith('compare-')]
+    assert compare and all('qens' in n and n.endswith('-t1') for n in compare)
+    assert len(compare) == 6 * 3  # six flag sets on the three QENS workloads
+    assert 'g2-dream' in names and 'i-independent_fits_i' in names and 'h-sampling' not in names and not any(n.startswith('fg-') for n in names)
+    assert len(core) < 45 and len(run_all.select(steps, only=[], skip=[], full=True)) == len(steps)
+    assert {s['group'] for s in core} >= {'A', 'E', 'J', 'B', 'X', 'G2', 'C', 'I', 'D'}

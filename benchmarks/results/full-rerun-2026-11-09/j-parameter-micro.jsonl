@@ -1,0 +1,9 @@
+{"mode": "system", "governor": "performance", "mean_mhz": 2319.674, "n_cpus": 12, "affinity_cpus": 12, "load_1min": 1.859375, "ac_online": true, "power_profile": "performance", "thread_env": {}}
+{"mode": "summary", "operation": "add_same_unit", "stock_us": 30.94644600059837, "fast_us": 21.312843993655406, "speedup": 1.4520092208158977, "stock_spread_us": 0.8515330046066083, "fast_spread_us": 0.3658789937617257}
+{"mode": "summary", "operation": "mul_number", "stock_us": 31.080528002348725, "fast_us": 22.3980360024143, "speedup": 1.3876452381359925, "stock_spread_us": 1.944289004313763, "fast_spread_us": 0.5823569954372942}
+{"mode": "summary", "operation": "mul_mixed_units", "stock_us": 65.30028500128537, "fast_us": 46.84367700247094, "speedup": 1.3940042537190425, "stock_spread_us": 3.095235995715477, "fast_spread_us": 1.0555670014582574}
+{"mode": "summary", "operation": "add_converting", "stock_us": 72.37153499590931, "fast_us": 57.43192599766189, "speedup": 1.2601272504574481, "stock_spread_us": 1.0197399969911203, "fast_spread_us": 0.48874999629333615}
+{"mode": "summary", "operation": "divide", "stock_us": 32.68666100484552, "fast_us": 23.295885999687016, "speedup": 1.4031087293818603, "stock_spread_us": 0.6759219904779457, "fast_spread_us": 0.4532530001597479}
+{"mode": "summary", "operation": "copy", "stock_us": 90.20809500361793, "fast_us": 88.7119699982577, "speedup": 1.0168649732994275, "stock_spread_us": 0.5703639981220476, "fast_spread_us": 1.8423280052957125}
+{"mode": "summary", "operation": "unit_read", "stock_us": 2.9374389996519312, "fast_us": 0.6487610007752664, "speedup": 4.527767538649372, "stock_spread_us": 0.09885500912787393, "fast_spread_us": 0.020257997675798833}
+{"mode": "summary", "operation": "create", "stock_us": 18.07646299857879, "fast_us": 17.66001899522962, "speedup": 1.0235811752785577, "stock_spread_us": 0.15477100532734767, "fast_spread_us": 0.6313780031632632}

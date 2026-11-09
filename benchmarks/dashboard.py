@@ -132,7 +132,7 @@ def read_state(out: Path, now: float | None = None, history: dict[str, float] | 
         step = next((s for s in steps if s['name'] == current['name']), None)
         if step:
             running['expected_s'], running['expected_basis'] = step['expected_s'], step['expected_basis']
-            running['overdue'] = bool(step['expected_s']) and running['elapsed'] > 1.5 * step['expected_s']
+            running['overdue'] = step['expected_basis'] == 'earlier run' and running['elapsed'] > 1.5 * step['expected_s']  # a group mean is no basis: step sizes differ by 100x
             expected_rows = step.get('expected_rows')
             if expected_rows and step.get('rows'):  # steps that announce their row count get an in-step estimate
                 fraction = min(step['rows'] / expected_rows, 1.0)

@@ -1,0 +1,146 @@
+{
+  "base": {
+    "name": "synthetic-10",
+    "repeats": 15,
+    "times_s": [
+      0.0066027779976138845,
+      0.006261665002966765,
+      0.006476219998148736,
+      0.005866571002115961,
+      0.005701270994904917,
+      0.006561199996212963,
+      0.005889084000955336,
+      0.005533084004127886,
+      0.0058269869987270795,
+      0.006093918993428815,
+      0.00696109099953901,
+      0.005936674002441578,
+      0.010057168998173438,
+      0.005443415997433476,
+      0.005722100002458319
+    ],
+    "median_s": 0.005936674002441578,
+    "spread_s": 0.004613753000739962,
+    "success": true,
+    "registry_at_start": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "result": {
+      "p": [
+        0.12540994407408235,
+        -0.13199214340927057,
+        0.6401663983913934,
+        0.10558835762855523,
+        -0.5361866303355516,
+        0.36154170851439815,
+        1.3044391036916263,
+        0.9473332656036035,
+        -0.7036250832510529,
+        -1.265183822335569
+      ],
+      "chi2": 1993.1299523690998,
+      "n_evaluations": 34
+    },
+    "env": {
+      "fast": false,
+      "legacy_fast": false,
+      "scipy": false,
+      "legacy_scipy": false,
+      "fast_names": false,
+      "fast_parameter": false,
+      "used_fast_path": null,
+      "python": "3.14.10",
+      "numpy": "2.5.4",
+      "scipp": "26.9.0",
+      "easyscience_file": "/home/mark/Projects/easyscience-core-develop/src/easyscience/__init__.py",
+      "git_sha": "5660552a4809a33a0d355c3ae14d942068f6f572",
+      "system": {
+        "governor": "performance",
+        "mean_mhz": 2658.4958333333334,
+        "n_cpus": 12,
+        "affinity_cpus": 1,
+        "load_1min": 5.51806640625,
+        "ac_online": true,
+        "power_profile": "performance",
+        "thread_env": {}
+      },
+      "threads": 1
+    }
+  },
+  "head": {
+    "name": "synthetic-10",
+    "repeats": 15,
+    "times_s": [
+      0.007815560005838051,
+      0.006135547999292612,
+      0.0059096129989484325,
+      0.0056076550026773475,
+      0.0057693790004123,
+      0.006752409004548099,
+      0.006123745995864738,
+      0.005904172998270951,
+      0.0057787569967331365,
+      0.005671074002748355,
+      0.006996017997153103,
+      0.006510444000014104,
+      0.005597916002443526,
+      0.005911236003157683,
+      0.006070105002436321
+    ],
+    "median_s": 0.005911236003157683,
+    "spread_s": 0.0022176440033945255,
+    "success": true,
+    "registry_at_start": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "result": {
+      "p": [
+        0.12540994407408235,
+        -0.13199214340927057,
+        0.6401663983913934,
+        0.10558835762855523,
+        -0.5361866303355516,
+        0.36154170851439815,
+        1.3044391036916263,
+        0.9473332656036035,
+        -0.7036250832510529,
+        -1.265183822335569
+      ],
+      "chi2": 1993.1299523690998,
+      "n_evaluations": 34
+    },
+    "env": {
+      "fast": true,
+      "legacy_fast": false,
+      "scipy": false,
+      "legacy_scipy": false,
+      "fast_names": false,
+      "fast_parameter": false,
+      "used_fast_path": null,
+      "python": "3.14.10",
+      "numpy": "2.5.4",
+      "scipp": "26.9.0",
+      "easyscience_file": "/home/mark/Projects/easyscience-core/src/easyscience/__init__.py",
+      "git_sha": "5aca046f1adaf0e2fce19b59aca8e30ed4cdbabb",
+      "system": {
+        "governor": "performance",
+        "mean_mhz": 2486.835,
+        "n_cpus": 12,
+        "affinity_cpus": 1,
+        "load_1min": 5.51806640625,
+        "ac_online": true,
+        "power_profile": "performance",
+        "thread_env": {}
+      },
+      "threads": 1
+    }
+  }
+}
