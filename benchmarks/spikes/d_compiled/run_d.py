@@ -22,6 +22,9 @@ import time
 import numpy as np
 
 K_VALUES, N_VALUES = (1, 11, 33, 333), (1_000, 10_000, 100_000, 1_000_000)
+from benchmarks.harness.system_state import cpus_for  # noqa: F401  (re-exported: other harness modules import it from here)
+from benchmarks.harness.system_state import system_snapshot  # noqa: F401
+
 SIGMA = 0.02
 WIDTH_FACTOR = 0.15  # width = 0.15 / K with centres spaced 1 / K: neighbours barely overlap
 FIT_CELLS = ((11, 10_000), (11, 100_000), (33, 10_000), (33, 100_000), (333, 10_000))  # N >= 10 x parameters
@@ -104,24 +107,6 @@ def time_call(function, *args, budget: float = 0.3, max_repeats: int = 15) -> tu
     """Median and spread of ``function(*args)``; see ``time_call_full``."""
     result = time_call_full(function, *args, budget=budget, max_repeats=max_repeats)
     return result['median_s'], result['spread_s']
-
-
-def system_snapshot() -> dict:
-    """CPU governor and mean current frequency (MHz) from sysfs, to show whether power state could have moved the timings."""
-    base = '/sys/devices/system/cpu'
-    freqs = []
-    for entry in sorted(os.listdir(base)):
-        if entry.startswith('cpu') and entry[3:].isdigit():
-            try:
-                freqs.append(int(open(f'{base}/{entry}/cpufreq/scaling_cur_freq').read()) / 1000)
-            except OSError:
-                pass
-    try:
-        governor = open(f'{base}/cpu0/cpufreq/scaling_governor').read().strip()
-    except OSError:
-        governor = None
-    return dict(governor=governor, mean_mhz=statistics.mean(freqs) if freqs else None, n_cpus=os.cpu_count(),
-                load_1min=os.getloadavg()[0])
 
 
 def emit(out: str, row: dict) -> None:
@@ -258,18 +243,6 @@ def run_lmfit(out: str) -> None:
             if reference is None:
                 reference = {**row, 'name': name}
             emit(out, {**cell, 'reference': reference['name'], 'unequal': check_equal(reference, row), **row})
-
-
-def cpus_for(threads: int, n_cpus: int | None = None) -> set[int]:
-    """
-    Logical CPUs to pin the process to: one per physical core first, then their hyper-threading siblings.
-
-    Assumes the usual Linux numbering where siblings are adjacent (0 and 1 share a core), true on the development machine
-    (checked with ``lscpu -e``). Scipp's thread pool, OpenMP and numba all follow the process's CPU mask.
-    """
-    n_cpus = n_cpus or os.cpu_count()
-    order = list(range(0, n_cpus, 2)) + list(range(1, n_cpus, 2))
-    return set(order[: max(1, min(threads, n_cpus))])
 
 
 def main() -> None:

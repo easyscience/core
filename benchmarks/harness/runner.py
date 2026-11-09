@@ -26,6 +26,8 @@ from easyscience import Fitter
 from easyscience import global_object
 from easyscience.fitting.multi_fitter import MultiFitter
 
+from benchmarks.harness.system_state import pinned
+from benchmarks.harness.system_state import system_snapshot
 from benchmarks.harness.workloads import WORKLOADS
 
 
@@ -220,8 +222,13 @@ def main() -> None:
     parser.add_argument('--scipy', action='store_true', help='native model through scipy least_squares')
     parser.add_argument('--legacy-scipy', action='store_true', help='legacy model through scipy least_squares (looser gate)')
     parser.add_argument('--legacy-fast', action='store_true', help='fit the legacy model with LegacyFastFitter')
+    parser.add_argument('--threads', type=int, help='pin the process to this many CPUs (one per physical core first)')
     args = parser.parse_args()
-    args.out.write_text(json.dumps(run_workload(args.name, args.repeats, args.fast, args.legacy_fast, args.scipy, args.legacy_scipy), indent=2))
+    with pinned(args.threads):
+        result = run_workload(args.name, args.repeats, args.fast, args.legacy_fast, args.scipy, args.legacy_scipy)
+        result['env']['system'] = system_snapshot()  # inside the block: records the pinned CPU mask
+    result['env']['threads'] = args.threads
+    args.out.write_text(json.dumps(result, indent=2))
 
 
 if __name__ == '__main__':

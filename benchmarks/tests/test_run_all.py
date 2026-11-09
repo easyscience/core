@@ -1,0 +1,54 @@
+import json
+
+import pytest
+
+from benchmarks import run_all
+
+
+def test_every_step_has_a_unique_name_and_a_pixi_command():
+    steps = run_all.build_steps(base='../easyscience-core-develop')
+    names = [s['name'] for s in steps]
+    assert len(names) == len(set(names))
+    assert all(s['cmd'][s['cmd'].index('pixi'):][:3] == ['pixi', 'run', '-e'] for s in steps)  # some steps are prefixed by taskset
+
+
+def test_all_tests_are_covered_by_at_least_one_step():
+    groups = {s['group'] for s in run_all.build_steps(base='b')}
+    assert groups >= {'A', 'B', 'X', 'E', 'D', 'FG', 'H', 'I'}
+
+
+def test_compare_steps_pin_threads_and_save_raw_results():
+    compare = [s for s in run_all.build_steps(base='b') if s['cmd'][5:7] == ['-m', 'benchmarks.harness.compare']]
+    assert compare and all('--threads' in s['cmd'] and '--save' in s['cmd'] for s in compare)
+
+
+def test_only_and_skip_filters_select_by_group():
+    steps = run_all.build_steps(base='b')
+    assert {s['group'] for s in run_all.select(steps, only=['D', 'H'], skip=[])} == {'D', 'H'}
+    assert 'I' not in {s['group'] for s in run_all.select(steps, only=[], skip=['I'])}
+
+
+def test_dry_run_runs_nothing_and_a_finished_step_is_skipped_on_resume(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(run_all, 'require_wall_power', lambda: {'ok': True})
+    monkeypatch.setattr(run_all, 'system_snapshot', lambda: {})  # the subprocess patch below would break the real one
+    monkeypatch.setattr(run_all.subprocess, 'run', lambda *a, **k: calls.append(a) or type('R', (), {'returncode': 0})())
+    steps = [dict(name='one', group='A', cmd=['pixi', 'run', '-e', 'x', 'true']), dict(name='two', group='A', cmd=['pixi', 'run', '-e', 'x', 'true'])]
+    run_all.run_steps(steps, tmp_path, dry_run=True)
+    assert calls == []
+    run_all.run_steps(steps[:1], tmp_path, dry_run=False)
+    assert len(calls) == 1 and (tmp_path / 'one.done').exists()
+    run_all.run_steps(steps, tmp_path, dry_run=False)
+    assert len(calls) == 2  # 'one' was skipped, 'two' ran
+    snapshots = [json.loads(line) for line in (tmp_path / 'system.jsonl').read_text().splitlines()]
+    assert {s['step'] for s in snapshots} >= {'one', 'two'}
+
+
+def test_a_failing_step_stops_the_run_and_leaves_no_done_marker(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_all, 'require_wall_power', lambda: {})
+    monkeypatch.setattr(run_all, 'system_snapshot', lambda: {})
+    monkeypatch.setattr(run_all.subprocess, 'run', lambda *a, **k: type('R', (), {'returncode': 3})())
+    steps = [dict(name='bad', group='A', cmd=['pixi', 'run', '-e', 'x', 'false']), dict(name='next', group='A', cmd=['pixi', 'run', '-e', 'x', 'true'])]
+    with pytest.raises(SystemExit):
+        run_all.run_steps(steps, tmp_path, dry_run=False)
+    assert not (tmp_path / 'bad.done').exists() and not (tmp_path / 'next.done').exists()

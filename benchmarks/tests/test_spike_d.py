@@ -125,7 +125,7 @@ def test_actual_threads_follows_the_configured_count_for_parallel_forms_and_is_o
 
 
 def test_system_snapshot_has_the_expected_keys():
-    assert set(run_d.system_snapshot()) == {'governor', 'mean_mhz', 'n_cpus', 'load_1min'}
+    assert {'governor', 'mean_mhz', 'n_cpus', 'load_1min'} <= set(run_d.system_snapshot())  # grew in system_state.py
 
 
 def test_cpus_for_uses_one_cpu_per_core_first_then_siblings():
