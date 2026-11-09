@@ -118,3 +118,27 @@ def test_zero_parameter_value_uses_unit_step():
     uses = _uses(4, 3)
     p = np.array([0.0, 1.0, 0.5, 1.0, 1.1, 0.9, 1.2])
     np.testing.assert_allclose(make_jacobian(_residual, uses, SIZES)(p), approx_derivative(_residual, p, method='2-point'), rtol=1e-6, atol=1e-9)
+
+
+# --- the declared pattern is checked against a dense difference ---
+from easyscience._fast.grouped_jacobian import check_pattern
+
+
+def test_check_pattern_accepts_the_true_pattern():
+    p = np.linspace(0.6, 1.9, 7)
+    check_pattern(_residual, p, _uses(4, 3), SIZES)
+
+
+def test_check_pattern_names_the_columns_a_too_sparse_pattern_misses():
+    uses = _uses(4, 3)
+    uses[1:, 0] = False  # parameter 0 is read by every spectrum but declared for spectrum 0 only
+    with pytest.raises(ValueError, match=r'parameter\(s\) \[0\]'):
+        check_pattern(_residual, np.linspace(0.6, 1.9, 7), uses, SIZES)
+
+
+def test_check_pattern_catches_permuted_columns():
+    uses = _uses(4, 3)[:, [1, 0, 2, 3, 4, 5, 6]]  # pattern built for another parameter order
+    uses[0, 0] = uses[0, 1] = True  # keep every column non-empty; the scales are untouched
+    uses[:, 0] = np.array([True, False, False, False])
+    with pytest.raises(ValueError, match='declared pattern'):
+        check_pattern(_residual, np.linspace(0.6, 1.9, 7), uses, SIZES)

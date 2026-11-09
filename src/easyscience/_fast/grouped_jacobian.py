@@ -95,3 +95,42 @@ def make_jacobian(
 
     jac.residual = cached
     return jac
+
+
+def check_pattern(
+    residual: Callable[[np.ndarray], np.ndarray], p: np.ndarray, uses: np.ndarray, sizes: Sequence[int],
+    rtol: float = 1e-8, directions: int = 3,
+) -> None:
+    """
+    Raise if a parameter changes rows of a spectrum that ``uses`` does not declare for it.
+
+    A wrong pattern otherwise gives a fit that reports success with the wrong parameters. The check is cheap: the grouped Jacobian at ``p``
+    must predict the residual change for a few random small steps of all parameters at once (``groups + 1 + directions`` model calls).
+    Only if that fails, one dense forward-difference Jacobian (``n_params`` more calls) names the offending columns.
+    Shortcut: only the point ``p`` is checked, so a dependence whose derivative vanishes there is not seen; declaring more than is read
+    is allowed (it only costs groups).
+    """
+    p = np.asarray(p, dtype=float)
+    uses = np.asarray(uses, dtype=bool)
+    r0 = np.asarray(residual(p))
+    jac = make_jacobian(residual, uses, sizes)
+    jacobian = jac(p)
+    rng = np.random.default_rng(0)
+    for _ in range(directions):
+        step = rng.choice([-1.0, 1.0], size=p.size) * 1e-6 * np.maximum(1.0, np.abs(p))
+        actual = np.asarray(residual(p + step)) - r0
+        if np.linalg.norm(actual - jacobian @ step) <= 1e-4 * np.linalg.norm(actual) + 1e-300:
+            continue
+        offsets = np.concatenate([[0], np.cumsum(sizes)]).astype(int)
+        h = _STEP * np.where(p >= 0, 1.0, -1.0) * np.maximum(1.0, np.abs(p))
+        dense = np.empty((r0.size, p.size))
+        for j in range(p.size):
+            shifted = p.copy()
+            shifted[j] += h[j]
+            dense[:, j] = (np.asarray(residual(shifted)) - r0) / ((p[j] + h[j]) - p[j])
+        declared = np.zeros_like(dense, dtype=bool)
+        for i in range(len(sizes)):
+            declared[offsets[i] : offsets[i + 1]] = uses[i]
+        scale = max(np.abs(dense).max(), np.finfo(float).tiny)
+        missed = np.flatnonzero((np.abs(dense) * ~declared > rtol * scale).any(axis=0))
+        raise ValueError(f'declared pattern misses parameter(s) {missed.tolist()}: they change rows of spectra that `uses` does not list for them.')

@@ -172,3 +172,14 @@ def test_jacobian_blocks_are_ignored_on_the_trf_fallback_and_the_fit_still_works
     fitter = ScipyFitter(obj, native, parameters=[obj.m, obj.c])
     fitter.fit(x, y, weights=w, engine_kwargs={'jacobian_blocks': (np.ones((1, 2), bool), [len(y)])})
     assert fitter.method_used == 'trf' and obj.m.value <= 2.0 + 1e-12
+
+
+def test_a_wrong_jacobian_pattern_is_refused_instead_of_giving_a_wrong_fit():
+    w = WORKLOADS['qens-10']()
+    before = [q.value for q in w.native_parameters]
+    uses = _qens_uses(10)
+    uses[1:, 0] = False  # D is read by every spectrum
+    fitter = ScipyMultiFitter(w.obj, w.native_fit_function, parameters=w.native_parameters)
+    with pytest.raises(FitError, match='declared pattern'):
+        fitter.fit(x=w.x, y=w.y, weights=w.weights, engine_kwargs={'jacobian_blocks': (uses, [len(y) for y in w.y])})
+    assert [q.value for q in w.native_parameters] == before
