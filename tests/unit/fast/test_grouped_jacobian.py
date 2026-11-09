@@ -1,0 +1,120 @@
+import numpy as np
+import pytest
+from scipy.optimize._numdiff import approx_derivative
+
+from easyscience._fast.grouped_jacobian import column_groups
+from easyscience._fast.grouped_jacobian import make_jacobian
+
+
+def _uses(n_spectra, n_shared, extra_per_spectrum=0, shared_extra=0):
+    """Columns: shared..., one scale per spectrum, optional per-spectrum extras, optional extra shared columns."""
+    columns = [np.ones(n_spectra, bool) for _ in range(n_shared + shared_extra)]
+    for _ in range(1 + extra_per_spectrum):
+        columns += [np.eye(n_spectra, dtype=bool)[i] for i in range(n_spectra)]
+    return np.array(columns).T
+
+
+def test_scales_form_one_group_and_shared_parameters_one_each():
+    groups = column_groups(_uses(4, 3))
+    assert len(groups) == 4
+    assert sorted(groups[-1].tolist()) == [3, 4, 5, 6]
+
+
+def test_per_spectrum_background_adds_one_group_not_one_per_spectrum():
+    # a background of spectrum i and its scale both act on spectrum i, so they cannot share a perturbation,
+    # but all the backgrounds can: groups = shared + (per-spectrum parameters of one spectrum)
+    groups = column_groups(_uses(4, 3, extra_per_spectrum=1))
+    assert len(groups) == 5
+    assert sorted(groups[-2].tolist()) == [3, 4, 5, 6] and sorted(groups[-1].tolist()) == [7, 8, 9, 10]
+
+
+def test_every_column_in_exactly_one_group_and_groups_are_disjoint():
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        uses = rng.random((6, 9)) < 0.3
+        uses[rng.integers(0, 6, 9), np.arange(9)] = True  # every column read by someone
+        groups = column_groups(uses)
+        flat = np.concatenate(groups)
+        assert sorted(flat.tolist()) == list(range(9))
+        for group in groups:
+            assert uses[:, group].sum(axis=1).max() <= 1  # no spectrum read by two columns of one group
+
+
+def test_all_false_column_raises():
+    uses = _uses(3, 1)
+    uses[:, 2] = False
+    with pytest.raises(ValueError, match='read by no spectrum'):
+        column_groups(uses)
+
+
+def test_all_parameters_read_by_all_spectra_gives_one_group_per_parameter():
+    assert len(column_groups(np.ones((3, 5), bool))) == 5
+
+
+# --- make_jacobian ---
+SIZES = [5, 5, 7, 6]
+XS = [np.linspace(0.1, 1.0, n) for n in SIZES]
+
+
+def _residual(p):
+    """Spectrum i = p[3+i] * (p[0] x^2 + exp(-p[1] x)) + p[2]."""
+    return np.concatenate([p[3 + i] * (p[0] * x**2 + np.exp(-p[1] * x)) + p[2] for i, x in enumerate(XS)])
+
+
+def _counting(function):
+    def wrapped(p):
+        wrapped.calls += 1
+        return function(p)
+
+    wrapped.calls = 0
+    return wrapped
+
+
+def test_grouped_equals_full_finite_difference():
+    uses = _uses(4, 3)
+    jac = make_jacobian(_residual, uses, SIZES)
+    rng = np.random.default_rng(1)
+    for _ in range(5):
+        p = rng.uniform(0.5, 2.0, 7)
+        np.testing.assert_allclose(jac(p), approx_derivative(_residual, p, method='2-point'), rtol=1e-6, atol=1e-9)
+
+
+def test_calls_per_jacobian_are_groups_plus_one():
+    uses = _uses(4, 3)
+    residual = _counting(_residual)
+    jac = make_jacobian(residual, uses, SIZES)
+    p = np.full(7, 1.3)
+    jac(p)
+    assert residual.calls == len(column_groups(uses)) + 1
+    residual.calls = 0
+    jac.residual(p)  # the optimiser's own evaluation at p (cached: already computed above) ...
+    jac(p)  # ... is reused: only the groups are called
+    assert residual.calls == len(column_groups(uses))
+    residual.calls = 0
+    jac.residual(np.full(7, 1.4))  # a new point: one call, then the Jacobian there costs only the groups
+    jac(np.full(7, 1.4))
+    assert residual.calls == 1 + len(column_groups(uses))
+
+
+def test_shared_background_is_one_more_group_and_still_equal():
+    uses = _uses(4, 3, shared_extra=1)  # columns: 4 shared, 4 scales
+    n = uses.shape[1]
+    def residual(p):
+        return np.concatenate([p[4 + i] * (p[0] * x**2 + np.exp(-p[1] * x)) + p[2] + p[3] * x for i, x in enumerate(XS)])
+    assert len(column_groups(uses)) == 5
+    p = np.linspace(0.6, 1.9, n)
+    np.testing.assert_allclose(make_jacobian(residual, uses, SIZES)(p), approx_derivative(residual, p, method='2-point'), rtol=1e-6, atol=1e-9)
+
+
+def test_single_spectrum_and_fully_shared_equal_plain_difference():
+    def residual(p):
+        return p[0] * XS[0] + p[1] * XS[0] ** 2
+    p = np.array([1.2, 0.7])
+    jac = make_jacobian(residual, np.ones((1, 2), bool), [len(XS[0])])
+    np.testing.assert_allclose(jac(p), approx_derivative(residual, p, method='2-point'), rtol=1e-6, atol=1e-9)
+
+
+def test_zero_parameter_value_uses_unit_step():
+    uses = _uses(4, 3)
+    p = np.array([0.0, 1.0, 0.5, 1.0, 1.1, 0.9, 1.2])
+    np.testing.assert_allclose(make_jacobian(_residual, uses, SIZES)(p), approx_derivative(_residual, p, method='2-point'), rtol=1e-6, atol=1e-9)

@@ -24,7 +24,7 @@
 ## Review Focus
 
 - **Model reads a parameter the declared matrix omits** (a too-sparse pattern): the fit silently converges to a wrong or stalled solution. Expected: a check against the dense Jacobian detects it. Pinned in Task 4.
-- **Per-spectrum background or convolution parameter**: it belongs to one spectrum and must group with the scales, not break grouping. Pinned in Task 1 (matrix with an extra per-spectrum column).
+- **Per-spectrum background or convolution parameter**: it belongs to one spectrum, but it shares that spectrum's rows with the scale, so it cannot be perturbed together with it: it adds one group (not one per spectrum). Pinned in Task 1.
 - **Background shared by all spectra**: one more shared column, one more group; result still equal to the full Jacobian. Pinned in Task 2.
 - **A parameter no spectrum reads**: its column is all zero, `J^T J` is singular. Expected: `ValueError` naming the column at build time, not a silent `LinAlgError` later. Pinned in Task 1.
 - **A single spectrum, or all parameters read by all spectra**: no grouping gain; must equal the plain finite-difference Jacobian and not error. Pinned in Task 2.
@@ -44,7 +44,7 @@
 
 - [ ] **Step 1: Write the failing tests** in `tests/unit/fast/test_grouped_jacobian.py`:
   - `test_scales_form_one_group_and_shared_parameters_one_each`: `uses` for 4 spectra, columns `[D, tau, frac, s0..s3]` (shared columns all true, `s_i` true only in row `i`); `len(column_groups(uses)) == 4` (three shared plus one group holding all four scales); the scale group equals `[3, 4, 5, 6]`.
-  - `test_per_spectrum_background_groups_with_the_scales`: add a column `b_i` per spectrum; still 4 groups, the last holding all scales and backgrounds.
+  - `test_per_spectrum_background_adds_one_group_not_one_per_spectrum`: add a column `b_i` per spectrum; 5 groups (scales in one, backgrounds in another).
   - `test_every_column_in_exactly_one_group_and_groups_are_disjoint`: random 6x9 boolean matrices (seeded, 20 draws, every column forced to have one true entry); assert partition and that no two columns in a group share a true row.
   - `test_all_false_column_raises` with `match='read by no spectrum'`.
   - `test_all_parameters_read_by_all_spectra_gives_one_group_per_parameter`.
