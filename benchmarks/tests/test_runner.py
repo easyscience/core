@@ -1,5 +1,7 @@
 import json
 
+import numpy as np
+
 import pytest
 import subprocess
 import sys
@@ -83,3 +85,16 @@ def test_scipy_run_agrees_with_stock_within_the_loose_gate(name):
     stock = run_workload(name, repeats=1)
     got = run_workload(name, repeats=1, scipy=True)
     compare_results(stock, got, rtol=1e-4, check_evaluations=False)
+
+
+def test_sparse_jacobian_run_agrees_with_the_plain_scipy_run():
+    plain = run_workload('qens-10', repeats=1, fast=True, scipy=True)
+    sparse = run_workload('qens-10', repeats=1, fast=True, scipy=True, sparse_jacobian=True)
+    assert sparse['env']['sparse_jacobian'] is True and plain['env']['sparse_jacobian'] is False
+    assert sparse['result']['chi2'] == pytest.approx(plain['result']['chi2'], rel=1e-6)
+    np.testing.assert_allclose(sparse['result']['p'], plain['result']['p'], rtol=1e-4)
+
+
+def test_sparse_jacobian_is_rejected_without_a_declared_pattern():
+    with pytest.raises(ValueError, match='native_uses'):
+        run_workload('synthetic-10', repeats=1, fast=True, scipy=True, sparse_jacobian=True)

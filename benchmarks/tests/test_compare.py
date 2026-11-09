@@ -75,7 +75,7 @@ def test_merge_runs_concatenates_times_and_keeps_first_result():
 def test_interleaved_runs_alternate_trees(monkeypatch, tmp_path):
     calls = []
 
-    def fake(tree, name, repeats, fast=False, legacy_fast=False, scipy=False, legacy_scipy=False, fast_names=False, threads=None, fast_parameter=False):
+    def fake(tree, name, repeats, fast=False, legacy_fast=False, scipy=False, legacy_scipy=False, fast_names=False, threads=None, fast_parameter=False, sparse_jacobian=False):
         calls.append(str(tree))
         return _timed([1.0, 1.0])
 
@@ -95,10 +95,22 @@ def test_check_evaluations_can_be_switched_off():
 def test_threads_option_reaches_both_trees(monkeypatch, tmp_path):
     seen = []
 
-    def fake(tree, name, repeats, fast=False, legacy_fast=False, scipy=False, legacy_scipy=False, fast_names=False, threads=None, fast_parameter=False):
+    def fake(tree, name, repeats, fast=False, legacy_fast=False, scipy=False, legacy_scipy=False, fast_names=False, threads=None, fast_parameter=False, sparse_jacobian=False):
         seen.append(threads)
         return _timed([1.0, 1.0])
 
     monkeypatch.setattr(compare_module, 'run_in_tree', fake)
     compare_module.interleaved_runs(tmp_path / 'base', tmp_path / 'head', 'x', repeats=2, rounds=2, threads=6)
     assert seen == [6, 6, 6, 6]
+
+
+def test_sparse_jacobian_option_reaches_the_head_only(monkeypatch, tmp_path):
+    seen = []
+
+    def fake(tree, name, repeats, fast=False, legacy_fast=False, scipy=False, legacy_scipy=False, fast_names=False, threads=None, fast_parameter=False, sparse_jacobian=False):
+        seen.append((tree.name, sparse_jacobian))
+        return _timed([1.0, 1.0])
+
+    monkeypatch.setattr(compare_module, 'run_in_tree', fake)
+    compare_module.interleaved_runs(tmp_path / 'base', tmp_path / 'head', 'x', repeats=2, rounds=1, head_sparse_jacobian=True)
+    assert seen == [('base', False), ('head', True)]

@@ -34,7 +34,7 @@ FAST_ENV, SAMPLING_ENV = 'fast-spike-env', 'sampling-spike-env'
 QENS = ('qens-10', 'qens-40', 'qens-qtb-40')  # the fits dynamics-lib will run: many spectra, shared parameters, dependent widths
 OTHER = ('synthetic-10', 'synthetic-100', 'synthetic-1000', 'dependent-10x100', 'dependent-100x1000',
          'multi-4', 'multi-64', 'quadratic', 'gaussian')  # generic workloads: only with --full
-COMPARE_FLAGS = {'B': ['--fast'], 'X': ['--legacy-fast'], 'B-scipy': ['--scipy'], 'X-scipy': ['--legacy-scipy'], 'E': ['--fast-names'], 'J': ['--fast-parameter']}
+COMPARE_FLAGS = {'B': ['--fast'], 'X': ['--legacy-fast'], 'B-scipy': ['--scipy'], 'X-scipy': ['--legacy-scipy'], 'E': ['--fast-names'], 'J': ['--fast-parameter'], 'K': ['--sparse-jacobian']}
 COMPARE_THREADS = (1, 12)  # 12 only with --full: a QENS fit runs on one CPU unless the user parallelises (Test I)
 D_STEPS = (('probe_t1', ['--threads', '1'], False), ('probe_t6', ['--threads', '6'], False), ('probe_t12', ['--threads', '12'], False), ('share', [], False),
            ('eval_t1', ['--threads', '1'], False), ('eval_t6', ['--threads', '6'], False), ('eval_t12', ['--threads', '12'], False),
@@ -58,9 +58,11 @@ def build_steps(base: str) -> list[dict]:
         group = label.split('-')[0]
         for workload in QENS + OTHER:
             for threads in COMPARE_THREADS:
+                if label == 'K' and (workload not in QENS or threads != 1):
+                    continue  # needs a declared pattern (QENS only) and is a one-CPU test
                 name = f'compare-{label}-{workload}-t{threads}'
                 cpus = ','.join(str(c) for c in sorted(cpus_for(threads)))  # external mask: in-process pinning leaves existing pools unlimited
-                steps.append(dict(name=name, group=group, save=True, core=workload in QENS and threads == 1 and group != 'E', cmd=['taskset', '-c', cpus, *_pixi(
+                steps.append(dict(name=name, group=group, save=True, core=workload in QENS and threads == 1 and group not in ('E', 'K'), cmd=['taskset', '-c', cpus, *_pixi(
                     FAST_ENV, 'python', '-m', 'benchmarks.harness.compare', workload, '--base', base, *flags,
                     '--threads', str(threads), '--save', '{out}/' + name + '.json')]))
     steps.append(dict(name='g2-dream', group='G2', core=False, expected_rows=1 + 3 * (3 * 2 + 1), cmd=['taskset', '-c', '0', *_pixi(

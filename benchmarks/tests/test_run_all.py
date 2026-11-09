@@ -125,3 +125,10 @@ def test_default_plan_is_the_qens_core_and_full_adds_the_rest():
     assert {s['group'] for s in core} == {'A', 'B', 'X', 'J', 'C'}
     assert len(run_all.select(steps, only=[], skip=[], full=True)) == len(steps)
     assert {s['name'] for s in run_all.select(steps, only=['G2'], skip=[])} == {'g2-dream'}  # a named group still runs completely
+
+
+def test_test_k_steps_exist_but_are_not_in_the_default_plan():
+    steps = run_all.build_steps(base='b')
+    names = [s['name'] for s in steps if s['group'] == 'K']
+    assert names == ['compare-K-qens-10-t1', 'compare-K-qens-40-t1', 'compare-K-qens-qtb-40-t1']
+    assert not {s['name'] for s in run_all.select(steps, only=[], skip=[])} & set(names)

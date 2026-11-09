@@ -47,7 +47,8 @@ def _canonical_p(workload, first) -> list[float]:
 
 
 def _fit_once(
-    name: str, fast: bool = False, legacy_fast: bool = False, scipy: bool = False, legacy_scipy: bool = False
+    name: str, fast: bool = False, legacy_fast: bool = False, scipy: bool = False, legacy_scipy: bool = False,
+    sparse_jacobian: bool = False,
 ) -> tuple[float, dict]:
     """
     Build the workload fresh and time only the fit call.
@@ -94,12 +95,17 @@ def _fit_once(
             from easyscience._fast.fast_fitter import FastFitter
             from easyscience._fast.fast_fitter import FastMultiFitter
 
+        engine_kwargs = None
+        if sparse_jacobian:  # Test K: grouped finite-difference Jacobian on the scipy lm branch
+            if not (scipy and workload.multi and workload.native_uses is not None):
+                raise ValueError(f'workload {name} needs scipy, multi datasets and a declared native_uses for the sparse Jacobian')
+            engine_kwargs = {'jacobian_blocks': (workload.native_uses, [len(y) for y in workload.y])}
         if workload.multi:
             fitter = FastMultiFitter(
                 workload.obj, workload.native_fit_function, parameters=workload.native_parameters
             )
             start = time.perf_counter()
-            results = fitter.fit(x=workload.x, y=workload.y, weights=workload.weights)
+            results = fitter.fit(x=workload.x, y=workload.y, weights=workload.weights, engine_kwargs=engine_kwargs)
             elapsed = time.perf_counter() - start
             first = results[0]
             chi2 = float(sum(r.chi2 for r in results))
@@ -147,7 +153,7 @@ def _git_sha(path: Path) -> str:
 
 def run_workload(
     name: str, repeats: int = 7, fast: bool = False, legacy_fast: bool = False, scipy: bool = False,
-    legacy_scipy: bool = False,
+    legacy_scipy: bool = False, sparse_jacobian: bool = False,
 ) -> dict:
     """
     Time ``repeats`` fits of workload ``name``.
@@ -183,7 +189,7 @@ def run_workload(
         install_fast_parameter()
     times, first, live = [], None, []
     for _ in range(repeats):
-        elapsed, result = _fit_once(name, fast or scipy, legacy_fast, scipy, legacy_scipy)
+        elapsed, result = _fit_once(name, fast or scipy, legacy_fast, scipy, legacy_scipy, sparse_jacobian)
         times.append(elapsed)
         live.append(result['registry_at_start'])
         if first is None:
@@ -206,6 +212,7 @@ def run_workload(
             'legacy_fast': legacy_fast,
             'scipy': scipy,
             'legacy_scipy': legacy_scipy,
+            'sparse_jacobian': sparse_jacobian,
             'fast_names': os.environ.get('EASYSCIENCE_FAST_NAMES') == '1',
             'fast_parameter': os.environ.get('EASYSCIENCE_FAST_PARAMETER') == '1',
             'used_fast_path': first['used_fast_path'],
@@ -227,10 +234,11 @@ def main() -> None:
     parser.add_argument('--scipy', action='store_true', help='native model through scipy least_squares')
     parser.add_argument('--legacy-scipy', action='store_true', help='legacy model through scipy least_squares (looser gate)')
     parser.add_argument('--legacy-fast', action='store_true', help='fit the legacy model with LegacyFastFitter')
+    parser.add_argument('--sparse-jacobian', action='store_true', help='with --scipy on a multi-dataset QENS workload: grouped finite-difference Jacobian (Test K)')
     parser.add_argument('--threads', type=int, help='pin the process to this many CPUs (one per physical core first)')
     args = parser.parse_args()
     with pinned(args.threads):
-        result = run_workload(args.name, args.repeats, args.fast, args.legacy_fast, args.scipy, args.legacy_scipy)
+        result = run_workload(args.name, args.repeats, args.fast, args.legacy_fast, args.scipy, args.legacy_scipy, args.sparse_jacobian)
         result['env']['system'] = system_snapshot()  # inside the block: records the pinned CPU mask
     result['env']['threads'] = args.threads
     args.out.write_text(json.dumps(result, indent=2))
