@@ -93,7 +93,7 @@ on `qens-40` (1.63x, 1.76x, equal to 1e-12): about 40% of one model call is Pyth
 4. **Independent spectra as independent fits** (Test I harness `independent_fits_i.py`): parallel over spectra with no shared serial
    part, but only valid when the spectra do not share parameters, which the QENS grids do.
 
-## Jacobian options (information gathering, 2026-11-09; nothing below is built or timed)
+## Jacobian options (information gathering, 2026-11-09; the grouped-difference part was built and measured as Test K: 5.32x / 7.14x / 2.80x over develop, see RESULTS.md)
 
 Structure of the QENS problem (read from `benchmarks/harness/workloads.py`): spectrum `i` calls
 `scale_i * (f * Gauss + (1 - f) * Voigt(width_i))` with `width_i = hbar*D*Q_i**2 / (1 + D*Q_i**2*tau)`. So spectrum `i` depends on the shared

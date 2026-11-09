@@ -490,3 +490,27 @@ profiling inflates call-heavy code, and the measured gain is much smaller.
 Batched model (`benchmarks/harness/batched_model.py`): one 2-D call for all spectra against the per-spectrum loop, equal to rtol 1e-12:
 `qens-10` 0.290 -> 0.178 ms per call (1.63x), `qens-40` 1.216 -> 0.691 ms (1.76x). The model call is about 40% Python/NumPy dispatch overhead on these
 small spectra (160 points).
+
+## Test K: grouped finite-difference Jacobian on QENS (2026-11-09, quick local run, one CPU, equality gate passed; plan: `PLAN-test-k.md`)
+
+`compare.py --sparse-jacobian`: native model through the scipy engine, the Jacobian built by perturbing all parameters that no spectrum shares
+in one model call (4 calls per Jacobian on `qens-10` and `qens-40` instead of 14 and 44). Raw files: `results/test-k/`. Values and chi2 equal to `develop`
+(same chi2 to 6 digits on all three).
+
+| workload | develop (s) | K (s) | K vs develop | recorded B (lmfit) (s) | recorded B-scipy (s) | K vs B-scipy | K vs B |
+|---|---|---|---|---|---|---|---|
+| qens-10 | 0.176 | 0.033 | 5.32x | 0.047 | 0.050 | 1.51x | 1.41x |
+| qens-40 | 1.421 | 0.199 | 7.14x | 0.468 | 0.537 | 2.69x | 2.35x |
+| qens-qtb-40 | 4.559 | 1.627 | 2.80x | 1.287 | 2.505 | 1.54x | 0.79x |
+
+Pass bar (written before any number): >= 1.3x over the recorded `B-scipy` on `qens-40` and `qens-qtb-40`, not slower on `qens-10`: met on all three
+(2.69x, 1.54x, 1.51x). Model-call count per Jacobian = groups + 1 is asserted in `tests/unit/fast/test_grouped_jacobian.py`.
+
+Reading:
+1. On `qens-10` and `qens-40` the engine stays on `lm`, takes 6 iterations, and the whole fit is 5.3x and 7.1x faster than `develop`, and 1.4x and 2.4x faster
+   than the lmfit fast path. This is more than the earlier estimate (about 5x and 6x over develop).
+2. **`qens-qtb-40` does not benefit from the Jacobian itself**: the engine's `lm` result leaves the bounds there, so the fit falls back to `trf` (checked with
+   `method_used`), which still uses scipy's own differences (46 columns). The 1.54x over `B-scipy` is the cheaper failed `lm` attempt only, and `K` is slower than `B`
+   (0.79x). Passing the grouped Jacobian to the `trf` branch as well is the obvious next step; it was outside the plan (limit stated there) and is untested.
+3. Declared patterns are checked against probing in `benchmarks/tests/test_workloads.py`; backgrounds or other per-spectrum parameters would add one group
+   each (a per-spectrum parameter shares its spectrum's rows with the scale), not one per spectrum.
