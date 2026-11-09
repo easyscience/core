@@ -25,7 +25,7 @@ Treat every figure as an indication for the ADR discussion.
 
 **First bottleneck, now mostly removed.** Everything except the model is 81-91% of the develop time. Removing all of it would give
 at most 10.6x, 5.7x and 5.3x (`develop / model time`). The fast native path achieved 3.78x, 3.17x and 3.63x, so it has taken
-roughly 55-70% of the possible gain in log terms; the rest is what lmfit itself still costs per evaluation (see below).
+about 56%, 66% and 77% of the possible gain on a log scale (`log(achieved)/log(ceiling)`); the rest is what lmfit itself still costs per evaluation (see below).
 
 ## What is left in the fast path (B)
 
@@ -34,9 +34,11 @@ roughly 55-70% of the possible gain in log terms; the rest is what lmfit itself 
 | the model | 35% | 55% | 68% |
 | optimiser (lmfit/MINPACK linear algebra and bookkeeping), residual assembly, Python overhead | 65% | 45% | 32% |
 
-Cross-check: scipy `least_squares(method='lm')` on the same model needs 0.029 s (qens-10) and 0.419 s (qens-40) in total, so lmfit's
-own cost on top of the model is about 0.02 s and 0.05-0.2 s respectively (noise of that size, `RESULTS.md` item 5). The optimiser
-overhead is therefore small in absolute terms and shrinks as the model grows.
+Cross-check: in the same-run Test C (`RESULTS.md` item 5), scipy `least_squares(method='lm')` on the same model needs 0.029 s (qens-10)
+and 0.419 s (qens-40) in total against 0.047 s and 0.468 s for the fast lmfit path. The remaining non-model time of the fast path
+(0.030 s and 0.21 s) is therefore partly lmfit and partly the residual assembly and Python around the model, and the lmfit part is at
+most the 0.02-0.05 s difference to scipy. Those differences are of the size of the run-to-run noise (+/- 0.1-0.2 s on qens-40), so the split
+of the non-model part is not established.
 
 **Second bottleneck: the model call.** As the model grows (more spectra, more parameters) the fit becomes model-bound: 35% -> 68%.
 That is the part a compiled or threaded kernel can attack, and it is also the only part that is parallel in principle:
