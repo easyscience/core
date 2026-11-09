@@ -84,7 +84,7 @@ Ordered by value for `dynamics-lib` per unit of risk.
 
 0. **Correctness first, no speed claim** (upstream PRs): B1 `try/finally` for the unit restore in the operators; NaN bounds from
    `inf / inf` in `Parameter.__truediv__` (new finding: `Parameter(1.0) / Parameter(-2.0, max=-1.0)` gives `(nan, nan)` bounds instead of `(-inf, inf)`);
-   audit findings F2/F3/F5/F6/F8 and B2 (Scipp variables are not picklable, so `Parameter` cannot be pickled; relevant for any parallel work).
+   audit findings F2/F3/F5/F6/F8 and B2 (Scipp variables are not picklable, so `Parameter` cannot be pickled; this rules out process pools and Dask only; threads are unaffected, and no item below needs processes).
 1. **Compiled dependent expressions with exact variance (C, wired into the fit path).** Transparent, 2.6-3.8x on dependent-heavy fits, no API
    change. Needs a decision on SymPy as an optional dependency (it is only in the spike environment now) and a rule for the fallbacks.
 2. **Fast unique-name generator (E).** One function, 200x cheaper object creation at large sizes, +2-13% on top of B, same names in tested sequences. (For the A/B it
@@ -96,7 +96,7 @@ Ordered by value for `dynamics-lib` per unit of risk.
    it should not be offered without the grouped Jacobian; the bounded fallback (`trf`) is covered, errors agree with the plain scipy engine in the unit tests.
 5. **Pattern declaration as part of the native-model protocol**: K needs which parameters each spectrum reads. Declared by the component author and verified at fit start (a wrong declaration raises; a dependence
    that vanishes at both check points is missed). Per-spectrum parameters such as a background add one group each, shared ones one each. Next levers, unmeasured: analytic or symbolic derivatives of the few shared parameters, the batched model call.
-6. **`ParameterArray` / `DescriptorArray` as the parameter store** for `dynamics-lib` (Test A: 225x cheaper writes), after the audit's picklability finding.
+6. **`ParameterArray` / `DescriptorArray` as the parameter store** for `dynamics-lib` (Test A: 225x cheaper writes). Required by the architecture, not weighed against speed-ups (`ADR-fast.md`, "Foundation"); picklability is not a requirement.
 7. **Threads only for large models** (D: opt-in threaded exact kernels), after 5; the pre-K Amdahl ceiling on QENS was 1.4-2.6x and is not valid for the K configuration.
 8. **Test J**: decide between shipping the patch (1.3-1.45x per operation, 1.08-1.17x on fits) and shipping only the `try/finally` correctness fix (item 0).
 
