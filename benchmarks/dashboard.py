@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import hmac
 import secrets
 import threading
 import time
@@ -125,6 +126,13 @@ class Monitor:
 
 def make_handler(out: Path, monitor: Monitor, token: str):
     class Handler(BaseHTTPRequestHandler):
+        def _local(self) -> bool:
+            """Refuse requests addressed to another host name (DNS rebinding) or sent from another origin."""
+            port = self.server.server_address[1]
+            allowed_hosts = {f'127.0.0.1:{port}', f'localhost:{port}'}
+            origin = self.headers.get('Origin')
+            return self.headers.get('Host') in allowed_hosts and (origin is None or origin.removeprefix('http://') in allowed_hosts)
+
         def log_message(self, *args):  # keep the terminal quiet
             pass
 
@@ -137,6 +145,9 @@ def make_handler(out: Path, monitor: Monitor, token: str):
             self.wfile.write(body)
 
         def do_GET(self):  # noqa: N802
+            if not self._local():
+                self._send(b'refused', 'text/plain', 403)
+                return
             path = urlparse(self.path).path
             if path == '/':
                 self._send(PAGE.read_text().replace('__TOKEN__', token).replace('__RUN__', out.name).encode(), 'text/html; charset=utf-8')
@@ -149,7 +160,7 @@ def make_handler(out: Path, monitor: Monitor, token: str):
 
         def do_POST(self):  # noqa: N802
             request = urlparse(self.path).path.removeprefix('/api/')
-            if request not in ('skip', 'stop') or self.headers.get('X-Token') != token:
+            if not self._local() or request not in ('skip', 'stop') or not hmac.compare_digest(self.headers.get('X-Token', ''), token):
                 self._send(b'refused', 'text/plain', 403)
                 return
             (out / request).write_text('')

@@ -63,3 +63,26 @@ def test_control_requests_need_the_token_and_write_the_flag_file(tmp_path):
         assert 'steps' in json.loads(urllib.request.urlopen(base + '/api/state').read())
     finally:
         server.shutdown()
+
+
+def test_requests_for_another_host_name_or_origin_are_refused(tmp_path):
+    server = ThreadingHTTPServer(('127.0.0.1', 0), dashboard.make_handler(tmp_path, dashboard.Monitor(tmp_path), 'secret'))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    def status(path, method='GET', **headers):
+        request = urllib.request.Request(f'http://127.0.0.1:{port}{path}', method=method, headers=headers)
+        try:
+            return urllib.request.urlopen(request).status
+        except urllib.error.HTTPError as error:
+            return error.code
+
+    try:
+        assert status('/api/state') == 200
+        assert status('/', Host=f'evil.example:{port}') == 403  # rebinding: the browser sends the attacker's name
+        assert status('/api/state', Host=f'evil.example:{port}') == 403
+        assert status('/api/skip', 'POST', **{'X-Token': 'secret', 'Origin': 'http://evil.example'}) == 403
+        assert not (tmp_path / 'skip').exists()
+        assert status('/api/skip', 'POST', **{'X-Token': 'secret', 'Origin': f'http://127.0.0.1:{port}'}) == 200
+    finally:
+        server.shutdown()
