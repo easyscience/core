@@ -123,3 +123,52 @@ def test_fewer_points_than_parameters_does_not_crash():
     obj = Line()
     x = np.array([0.0])
     ScipyFitter(obj, native, parameters=[obj.m, obj.c]).fit(x, np.array([1.0]), weights=np.array([1.0]))
+
+
+def _qens_uses(n):
+    """Columns [D, tau, frac, scale_0 ... scale_{n-1}]: the first three are read by every spectrum, a scale by its own."""
+    return np.hstack([np.ones((n, 3), bool), np.eye(n, dtype=bool)])
+
+
+def _counted(workload):
+    calls = [0]
+    functions = []
+    for f in workload.native_fit_function:
+        def counted(x, p, f=f):
+            calls[0] += 1
+            return f(x, p)
+        functions.append(counted)
+    return functions, calls
+
+
+def test_jacobian_blocks_give_the_same_fit_with_fewer_model_calls():
+    a, b = WORKLOADS['qens-10'](), WORKLOADS['qens-10']()
+    fa, calls_a = _counted(a)
+    fb, calls_b = _counted(b)
+    ra = ScipyMultiFitter(a.obj, fa, parameters=a.native_parameters).fit(x=a.x, y=a.y, weights=a.weights)
+    rb = ScipyMultiFitter(b.obj, fb, parameters=b.native_parameters).fit(
+        x=b.x, y=b.y, weights=b.weights, engine_kwargs={'jacobian_blocks': (_qens_uses(10), [len(y) for y in b.y])})
+    assert sum(r.chi2 for r in rb) == pytest.approx(sum(r.chi2 for r in ra), rel=1e-6)
+    np.testing.assert_allclose([q.value for q in b.native_parameters], [q.value for q in a.native_parameters], rtol=1e-4)
+    np.testing.assert_allclose([q.error for q in b.native_parameters], [q.error for q in a.native_parameters], rtol=1e-3)
+    assert calls_b[0] < calls_a[0] / 2  # 4 groups + 1 instead of 14 per Jacobian
+
+
+def test_wrong_shapes_raise_fit_error_and_restore_values():
+    w = WORKLOADS['qens-10']()
+    before = [q.value for q in w.native_parameters]
+    fitter = ScipyMultiFitter(w.obj, w.native_fit_function, parameters=w.native_parameters)
+    sizes = [len(y) for y in w.y]
+    with pytest.raises(FitError, match='columns'):
+        fitter.fit(x=w.x, y=w.y, weights=w.weights, engine_kwargs={'jacobian_blocks': (_qens_uses(10)[:, :-1], sizes)})
+    with pytest.raises(FitError, match='rows'):
+        fitter.fit(x=w.x, y=w.y, weights=w.weights, engine_kwargs={'jacobian_blocks': (_qens_uses(10), sizes[:-1] + [1])})
+    assert [q.value for q in w.native_parameters] == before
+
+
+def test_jacobian_blocks_are_ignored_on_the_trf_fallback_and_the_fit_still_works():
+    x, y, w = data()
+    obj = Line(m_max=2.0)
+    fitter = ScipyFitter(obj, native, parameters=[obj.m, obj.c])
+    fitter.fit(x, y, weights=w, engine_kwargs={'jacobian_blocks': (np.ones((1, 2), bool), [len(y)])})
+    assert fitter.method_used == 'trf' and obj.m.value <= 2.0 + 1e-12

@@ -23,6 +23,7 @@ from scipy.optimize import least_squares
 from easyscience._fast.fast_fitter import FastFitter
 from easyscience._fast.fast_fitter import FastMultiFitter
 from easyscience._fast.fast_lmfit import FastLMFit
+from easyscience._fast.grouped_jacobian import make_jacobian
 from easyscience.fitting.engine_base import PARAMETER_PREFIX
 from easyscience.fitting.minimizers import FitError
 from easyscience.fitting.minimizers import FitResults
@@ -84,10 +85,21 @@ class ScipyLeastSquares(FastLMFit):
                 array.set_values(p)
                 return (func(x, view) - y) * weights
 
-            extra = engine_kwargs or {}
+            extra = dict(engine_kwargs or {})
+            blocks = extra.pop('jacobian_blocks', None)  # (uses, sizes): see grouped_jacobian.make_jacobian; used on the lm branch only
+            lm_options = {}
+            if blocks is not None:
+                uses, sizes = np.asarray(blocks[0], dtype=bool), list(blocks[1])
+                if uses.shape[1] != start.size:
+                    raise ValueError(f'jacobian_blocks: {uses.shape[1]} columns but {start.size} free parameters.')
+                if sum(sizes) != len(y):
+                    raise ValueError(f'jacobian_blocks: sizes add up to {sum(sizes)} rows but there are {len(y)} points.')
+                jacobian = make_jacobian(residual, uses, sizes)
+                lm_options = {'jac': jacobian}
+                residual = jacobian.residual  # the optimiser's evaluations feed the Jacobian's cache
             method_used, result = 'lm', None
             if len(y) >= start.size:
-                result = least_squares(residual, start, method='lm', **options, **extra)
+                result = least_squares(residual, start, method='lm', **options, **lm_options, **extra)
                 inside = np.all(result.x > array.mins) and np.all(result.x < array.maxs)
                 if bounded and not inside:
                     result = None
