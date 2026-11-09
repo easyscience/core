@@ -479,3 +479,14 @@ above stay as recorded. Test A micro steps ran (`a-*.log`) and finished without 
 Fixed along the way: the first attempt used in-process pinning, which left 22 of 23 threads of the `--threads 1` comparisons on all 12
 CPUs (checked in `/proc`); those results were discarded and the steps re-run under an external `taskset`. The Test C harness crashed on
 multi-spectrum workloads and now handles them.
+
+## B + E and the batched model (2026-11-09, quick local check, one CPU, 15 fits per side; equality gate passed)
+
+Native model with fast names (`--fast --fast-names`) against `develop`: `qens-10` 0.185 -> 0.045 s (4.12x), `qens-40` 1.498 -> 0.417 s (3.59x),
+`qens-qtb-40` 4.923 -> 1.322 s (3.72x), all "head faster". B alone gave 3.78x / 3.17x / 3.63x, so fast names add about 9% / 13% / 2% (one run each; the
+`qens-qtb-40` difference is inside the noise). A profile of one `qens-40` fit had suggested up to 30% of the fast-path time went to name generation;
+profiling inflates call-heavy code, and the measured gain is much smaller.
+
+Batched model (`benchmarks/harness/batched_model.py`): one 2-D call for all spectra against the per-spectrum loop, equal to rtol 1e-12:
+`qens-10` 0.290 -> 0.178 ms per call (1.63x), `qens-40` 1.216 -> 0.691 ms (1.76x). The model call is about 40% Python/NumPy dispatch overhead on these
+small spectra (160 points).
