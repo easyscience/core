@@ -20,6 +20,13 @@ from .descriptor_number import DescriptorNumber
 from .descriptor_number import notify_observers
 
 
+def _bound_quotient(numerator: float, denominator: float) -> float:
+    """Quotient of two interval bounds; ``inf / inf`` takes the sign of the limit instead of NaN (widens, never narrows)."""
+    if np.isinf(numerator) and np.isinf(denominator):
+        return float(np.sign(numerator) * np.sign(denominator) * np.inf)
+    return numerator / denominator
+
+
 class Parameter(DescriptorNumber):
     """
     A Parameter is a DescriptorNumber which can be used in fitting.
@@ -1195,10 +1202,10 @@ class Parameter(DescriptorNumber):
                         combinations = [self.max / other.min, np.inf]
                 else:
                     combinations = [
-                        self.min / other.min,
-                        self.max / other.max,
-                        self.min / other.max,
-                        self.max / other.min,
+                        _bound_quotient(self.min, other.min),
+                        _bound_quotient(self.max, other.max),
+                        _bound_quotient(self.min, other.max),
+                        _bound_quotient(self.max, other.min),
                     ]
             else:
                 combinations = [self.min / other.value, self.max / other.value]
