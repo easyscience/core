@@ -150,3 +150,32 @@ def test_check_pattern_does_not_raise_on_a_correct_pattern_with_strong_curvature
         return np.concatenate([np.exp(30.0 * p[0] * x) * p[1 + i] for i, x in enumerate(XS)])
     uses = np.hstack([np.ones((4, 1), bool), np.eye(4, dtype=bool)])
     check_pattern(residual, np.array([1.0, 1.0, 1.1, 0.9, 1.2]), uses, SIZES)
+
+
+# --- bounds (trf branch), cache safety, and a dependence that vanishes at the start point ---
+def test_parameter_at_its_upper_bound_gets_a_backward_step_like_scipy():
+    uses = _uses(4, 3)
+    p = np.array([1.0, 1.0, 0.5, 1.0, 1.1, 0.9, 2.0])  # last scale sits on its upper bound
+    lower, upper = np.zeros(7), np.array([5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 2.0])
+    jac = make_jacobian(_residual, uses, SIZES, bounds=(lower, upper))
+    expected = approx_derivative(_residual, p, method='2-point', bounds=(lower, upper))
+    np.testing.assert_allclose(jac(p), expected, rtol=1e-6, atol=1e-9)
+
+
+def test_cached_residual_is_a_copy_so_in_place_changes_by_the_caller_do_not_leak():
+    jac = make_jacobian(_residual, _uses(4, 3), SIZES)
+    p = np.full(7, 1.2)
+    first = jac.residual(p)
+    expected = first.copy()
+    first *= 10.0  # scipy's robust-loss scaling modifies the residual in place
+    np.testing.assert_array_equal(jac.residual(p), expected)
+
+
+def test_check_pattern_sees_a_dependence_that_vanishes_at_the_start_point():
+    """Spectrum 1 reads p[0] only through p[0] * p[3]; p[3] is 0 at the start, so the start point alone shows no dependence."""
+    def residual(p):
+        return np.concatenate([p[1] * np.ones(3) + p[0] * p[3] * np.array([0.0, 1.0, 2.0]), p[2] * np.ones(3) + p[0] * p[3] * np.array([1.0, 2.0, 3.0])])
+    uses = np.array([[True, True, False, True], [False, False, True, True]])  # spectrum 1 does not declare p[0]
+    start = np.array([1.0, 1.0, 1.0, 0.0])
+    with pytest.raises(ValueError, match='declared pattern'):
+        check_pattern(residual, start, uses, [3, 3], bounds=(np.full(4, -5.0), np.full(4, 5.0)))

@@ -95,9 +95,10 @@ class ScipyLeastSquares(FastLMFit):
                     raise ValueError(f'jacobian_blocks: {uses.shape[1]} columns but {start.size} free parameters.')
                 if sum(sizes) != len(y):
                     raise ValueError(f'jacobian_blocks: sizes add up to {sum(sizes)} rows but there are {len(y)} points.')
-                check_pattern(residual, start, uses, sizes)  # a wrong pattern would give a wrong fit that reports success
+                check_pattern(residual, start, uses, sizes, bounds=(array.mins, array.maxs))  # a wrong pattern would give a wrong fit that reports success
                 jacobian = make_jacobian(residual, uses, sizes)
                 lm_options = {'jac': jacobian}
+                trf_jacobian = make_jacobian(residual, uses, sizes, bounds=(array.mins, array.maxs))
             method_used, result = 'lm', None
             if len(y) >= start.size:
                 lm_residual = jacobian.residual if blocks is not None else residual  # its evaluations feed the Jacobian's cache
@@ -107,8 +108,10 @@ class ScipyLeastSquares(FastLMFit):
                     result = None
             if result is None:
                 method_used = 'trf'
+                trf_options = {} if blocks is None else {'jac': trf_jacobian}
+                trf_residual = residual if blocks is None else trf_jacobian.residual
                 result = least_squares(
-                    residual, start, bounds=(array.mins, array.maxs), method='trf', **options, **extra
+                    trf_residual, start, bounds=(array.mins, array.maxs), method='trf', **options, **trf_options, **extra
                 )
             if self.on_method is not None:
                 self.on_method(method_used)

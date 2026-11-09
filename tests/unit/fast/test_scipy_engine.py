@@ -151,7 +151,7 @@ def test_jacobian_blocks_give_the_same_fit_with_fewer_model_calls():
     assert sum(r.chi2 for r in rb) == pytest.approx(sum(r.chi2 for r in ra), rel=1e-6)
     np.testing.assert_allclose([q.value for q in b.native_parameters], [q.value for q in a.native_parameters], rtol=1e-4)
     np.testing.assert_allclose([q.error for q in b.native_parameters], [q.error for q in a.native_parameters], rtol=1e-3)
-    assert calls_b[0] < calls_a[0] / 2  # 4 groups + 1 instead of 14 per Jacobian
+    assert calls_b[0] < 0.7 * calls_a[0]  # 4 groups + 1 instead of 14 per Jacobian, plus the pattern check at two points
 
 
 def test_wrong_shapes_raise_fit_error_and_restore_values():
@@ -183,3 +183,22 @@ def test_a_wrong_jacobian_pattern_is_refused_instead_of_giving_a_wrong_fit():
     with pytest.raises(FitError, match='declared pattern'):
         fitter.fit(x=w.x, y=w.y, weights=w.weights, engine_kwargs={'jacobian_blocks': (uses, [len(y) for y in w.y])})
     assert [q.value for q in w.native_parameters] == before
+
+
+def test_grouped_jacobian_is_used_on_the_trf_fallback_too():
+    def run(blocks):
+        w = WORKLOADS['qens-10']()
+        w.native_parameters[0].max = 0.04  # the unbounded solution (D = 0.046) lies outside: lm is rejected, trf runs
+        functions, calls = _counted(w)
+        fitter = ScipyMultiFitter(w.obj, functions, parameters=w.native_parameters)
+        kwargs = {'engine_kwargs': {'jacobian_blocks': (_qens_uses(10), [len(y) for y in w.y])}} if blocks else {}
+        results = fitter.fit(x=w.x, y=w.y, weights=w.weights, **kwargs)
+        return fitter.method_used, calls[0], sum(r.chi2 for r in results), [q.value for q in w.native_parameters]
+
+    method_plain, calls_plain, chi2_plain, values_plain = run(False)
+    method_grouped, calls_grouped, chi2_grouped, values_grouped = run(True)
+    assert method_plain == method_grouped == 'trf'
+    assert chi2_grouped == pytest.approx(chi2_plain, rel=1e-5)
+    np.testing.assert_allclose(values_grouped, values_plain, rtol=1e-3)
+    assert values_grouped[0] <= 0.04 + 1e-12
+    assert calls_grouped < calls_plain / 2
