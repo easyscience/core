@@ -32,7 +32,7 @@ def test_dry_run_runs_nothing_and_a_finished_step_is_skipped_on_resume(tmp_path,
     calls = []
     monkeypatch.setattr(run_all, 'require_wall_power', lambda: {'ok': True})
     monkeypatch.setattr(run_all, 'system_snapshot', lambda: {})  # the subprocess patch below would break the real one
-    monkeypatch.setattr(run_all.subprocess, 'run', lambda *a, **k: calls.append(a) or type('R', (), {'returncode': 0})())
+    monkeypatch.setattr(run_all, '_run', lambda cmd, log, out: calls.append(cmd) or 0)
     steps = [dict(name='one', group='A', cmd=['pixi', 'run', '-e', 'x', 'true']), dict(name='two', group='A', cmd=['pixi', 'run', '-e', 'x', 'true'])]
     run_all.run_steps(steps, tmp_path, dry_run=True)
     assert calls == []
@@ -47,7 +47,7 @@ def test_dry_run_runs_nothing_and_a_finished_step_is_skipped_on_resume(tmp_path,
 def test_a_failing_step_stops_the_run_and_leaves_no_done_marker(tmp_path, monkeypatch):
     monkeypatch.setattr(run_all, 'require_wall_power', lambda: {})
     monkeypatch.setattr(run_all, 'system_snapshot', lambda: {})
-    monkeypatch.setattr(run_all.subprocess, 'run', lambda *a, **k: type('R', (), {'returncode': 3})())
+    monkeypatch.setattr(run_all, '_run', lambda cmd, log, out: 3)
     steps = [dict(name='bad', group='A', cmd=['pixi', 'run', '-e', 'x', 'false']), dict(name='next', group='A', cmd=['pixi', 'run', '-e', 'x', 'true'])]
     with pytest.raises(SystemExit):
         run_all.run_steps(steps, tmp_path, dry_run=False)
@@ -59,3 +59,46 @@ def test_thread_pinning_is_verified_by_probe_steps_and_openmp_runs_under_taskset
     assert {'d-probe_t1', 'd-probe_t6', 'd-probe_t12'} <= set(steps)
     openmp = steps['i-jacobian-openmp-cpus6']['cmd']
     assert openmp[:3] == ['taskset', '-c', '0,2,4,6,8,10'] and 'cython_exact_openmp' in openmp
+
+
+def _quiet(monkeypatch):
+    monkeypatch.setattr(run_all, 'require_wall_power', lambda: {})
+    monkeypatch.setattr(run_all, 'system_snapshot', lambda: {})
+
+
+def test_plan_and_current_step_are_published_for_the_dashboard(tmp_path, monkeypatch):
+    _quiet(monkeypatch)
+    seen = []
+    monkeypatch.setattr(run_all, '_run', lambda cmd, log, out: seen.append(json.loads((out / 'current.json').read_text())['name']) or 0)
+    run_all.run_steps([dict(name='one', group='A', cmd=['x'])], tmp_path, dry_run=False)
+    assert seen == ['one'] and not (tmp_path / 'current.json').exists()
+    assert json.loads((tmp_path / 'plan.json').read_text()) == [dict(name='one', group='A')]
+
+
+def test_skip_request_kills_the_step_marks_it_skipped_and_goes_on(tmp_path, monkeypatch):
+    _quiet(monkeypatch)
+    (tmp_path / 'skip').write_text('')  # run_steps clears stale requests, so create it while the first step is "running"
+    real = run_all._run
+    state = {'n': 0}
+
+    def fake_run(cmd, log, out):
+        state['n'] += 1
+        if state['n'] == 1:
+            (out / 'skip').write_text('')
+        return real(cmd, log, out)
+
+    monkeypatch.setattr(run_all, '_run', fake_run)
+    steps = [dict(name='long', group='A', cmd=['sleep', '60']), dict(name='next', group='A', cmd=['true'])]
+    run_all.run_steps(steps, tmp_path, dry_run=False)
+    assert (tmp_path / 'long.skipped').exists() and not (tmp_path / 'long.done').exists()
+    assert (tmp_path / 'next.done').exists()
+
+
+def test_stop_request_ends_the_run_after_killing_the_step(tmp_path, monkeypatch):
+    _quiet(monkeypatch)
+    real = run_all._run
+    monkeypatch.setattr(run_all, '_run', lambda cmd, log, out: (out / 'stop').write_text('') or real(cmd, log, out))
+    steps = [dict(name='long', group='A', cmd=['sleep', '60']), dict(name='next', group='A', cmd=['true'])]
+    with pytest.raises(SystemExit):
+        run_all.run_steps(steps, tmp_path, dry_run=False)
+    assert not (tmp_path / 'next.done').exists()

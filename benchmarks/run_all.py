@@ -7,12 +7,19 @@ Refuses to start unless the machine is on AC power with the ``performance`` prof
 writes the machine state before and after each step to ``system.jsonl`` and stops at the first failing step. A step that
 finished leaves ``<name>.done``; running the same command again skips it, so the run can be interrupted and continued.
 No step is run in parallel with another (timings compete for the same CPUs).
+
+The dashboard (``python -m benchmarks.dashboard <out>``) watches the same directory: ``plan.json`` lists the steps,
+``current.json`` the running one. Creating the file ``skip`` in the directory kills the running step (its process group) and
+goes on with the next; ``stop`` kills it and ends the run. A skipped step leaves ``<name>.skipped``, not ``.done``, so the
+next invocation runs it again.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -74,8 +81,32 @@ def select(steps: list[dict], only: list[str], skip: list[str]) -> list[dict]:
     return [s for s in steps if (not only or s['group'] in only) and s['group'] not in skip]
 
 
+def _run(cmd: list[str], log, out: Path) -> str | int:
+    """Run ``cmd`` in its own process group; return its exit code, or 'skip' / 'stop' if the dashboard asked for that."""
+    process = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    while True:
+        try:
+            return process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+        for request in ('stop', 'skip'):
+            if (out / request).exists():
+                (out / request).unlink()
+                os.killpg(process.pid, signal.SIGTERM)  # pixi, taskset and python are one group
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+                return request
+
+
 def run_steps(steps: list[dict], out: Path, dry_run: bool) -> None:
     out.mkdir(parents=True, exist_ok=True)
+    if not dry_run:
+        (out / 'plan.json').write_text(json.dumps([dict(name=s['name'], group=s['group']) for s in steps]))
+        for request in ('skip', 'stop'):
+            (out / request).unlink(missing_ok=True)  # left over from an earlier run
     for step in steps:
         cmd = [part.replace('{out}', str(out)) for part in step['cmd']]
         marker = out / f"{step['name']}.done"
@@ -90,13 +121,22 @@ def run_steps(steps: list[dict], out: Path, dry_run: bool) -> None:
         except NotOnWallPower as error:
             sys.exit(f"stopped before {step['name']}: {error}")
         started = time.time()
+        (out / f"{step['name']}.skipped").unlink(missing_ok=True)
+        (out / 'current.json').write_text(json.dumps(dict(name=step['name'], started=started)))
         with open(out / f"{step['name']}.log", 'w') as log:
-            result = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
+            outcome = _run(cmd, log, out)
+        (out / 'current.json').unlink(missing_ok=True)
         with open(out / 'system.jsonl', 'a') as handle:
-            handle.write(json.dumps(dict(step=step['name'], seconds=time.time() - started, returncode=result.returncode,
+            handle.write(json.dumps(dict(step=step['name'], seconds=time.time() - started, outcome=outcome,
                                          before=before, after=system_snapshot())) + '\n')
-        if result.returncode != 0:
-            sys.exit(f"step {step['name']} failed with exit code {result.returncode}; see {out / (step['name'] + '.log')}")
+        if outcome == 'stop':
+            sys.exit(f"stopped by the dashboard during {step['name']}")
+        if outcome == 'skip':
+            (out / f"{step['name']}.skipped").touch()
+            print(f"skipped {step['name']} (dashboard)", flush=True)
+            continue
+        if outcome != 0:
+            sys.exit(f"step {step['name']} failed with exit code {outcome}; see {out / (step['name'] + '.log')}")
         marker.touch()
         print(f"done   {step['name']} ({time.time() - started:.0f} s)", flush=True)
 

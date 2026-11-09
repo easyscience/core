@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run dashboard</title>
+<style>
+:root { --bg:#f7f7f5; --fg:#1d1d1b; --muted:#6b6b66; --card:#ffffff; --line:#dcdcd6; --ok:#1d7a3a; --run:#1b5fb8; --warn:#a15c00; --bad:#b3261e; --skip:#7a5aa6; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#16171a; --fg:#e8e8e4; --muted:#9a9a93; --card:#1f2024; --line:#33353b; --ok:#5fcf80; --run:#7aa8f0; --warn:#f0b050; --bad:#f08a82; --skip:#c0a0ea; } }
+:root[data-theme="dark"] { --bg:#16171a; --fg:#e8e8e4; --muted:#9a9a93; --card:#1f2024; --line:#33353b; --ok:#5fcf80; --run:#7aa8f0; --warn:#f0b050; --bad:#f08a82; --skip:#c0a0ea; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui, sans-serif; }
+main { max-width:1100px; margin:0 auto; padding:16px; display:grid; gap:12px; }
+h1 { font-size:18px; margin:0; } h2 { font-size:13px; margin:0 0 8px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; }
+.row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+.bar { height:10px; background:var(--line); border-radius:5px; overflow:hidden; display:flex; }
+.bar > span { display:block; height:100%; }
+.warn { border-color:var(--warn); color:var(--warn); font-weight:600; }
+pre { margin:0; max-height:220px; overflow:auto; font:12px/1.4 ui-monospace, monospace; white-space:pre-wrap; word-break:break-all; }
+button { font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
+button.danger { border-color:var(--bad); color:var(--bad); }
+table { width:100%; border-collapse:collapse; } td, th { text-align:left; padding:3px 6px; border-bottom:1px solid var(--line); font-size:13px; }
+.chip { font-size:11px; padding:1px 7px; border-radius:10px; border:1px solid currentColor; white-space:nowrap; }
+.done { color:var(--ok); } .running { color:var(--run); } .failed { color:var(--bad); } .skipped { color:var(--skip); } .pending { color:var(--muted); }
+.grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); }
+svg { width:100%; height:56px; display:block; } .muted { color:var(--muted); } .num { font-variant-numeric:tabular-nums; }
+details { margin-top:6px; } summary { cursor:pointer; padding:4px 0; }
+</style>
+</head>
+<body>
+<main>
+  <div class="row"><h1>Run: __RUN__</h1><span id="counts" class="muted"></span></div>
+  <div class="card"><div class="bar" id="bar" role="img" aria-label="progress"></div></div>
+  <div id="warnings"></div>
+  <div class="card" id="running">
+    <h2>Running</h2>
+    <div class="row"><strong id="runName">idle</strong><span id="runElapsed" class="num muted"></span>
+      <span><button id="skip" class="danger">Skip this step</button> <button id="stop" class="danger">Stop the run</button></span></div>
+    <pre id="log"></pre>
+  </div>
+  <div class="grid">
+    <div class="card"><h2>CPU frequency (MHz, mean)</h2><svg id="mhz" viewBox="0 0 300 56" preserveAspectRatio="none"></svg><div id="mhzNow" class="num muted"></div></div>
+    <div class="card"><h2>Load (1 min)</h2><svg id="load" viewBox="0 0 300 56" preserveAspectRatio="none"></svg><div id="loadNow" class="num muted"></div></div>
+    <div class="card"><h2>Rows written by this step</h2><svg id="rows" viewBox="0 0 300 56" preserveAspectRatio="none"></svg><div id="rowsNow" class="num muted"></div></div>
+  </div>
+  <div class="card"><h2>Steps</h2><div id="steps"></div></div>
+</main>
+<script>
+const TOKEN = "__TOKEN__";
+const open = new Set();
+const $ = id => document.getElementById(id);
+
+function spark(svg, values, color) {
+  const v = values.filter(x => x !== null && x !== undefined);
+  svg.replaceChildren();
+  if (v.length < 2) return;
+  const lo = Math.min(...v), hi = Math.max(...v), span = (hi - lo) || 1;
+  const pts = v.map((x, i) => `${(i / (v.length - 1)) * 300},${52 - ((x - lo) / span) * 48}`).join(' ');
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+  line.setAttribute('points', pts); line.setAttribute('fill', 'none'); line.setAttribute('stroke', color); line.setAttribute('stroke-width', '2');
+  line.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(line);
+}
+const fmt = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + 'h ' : '') + m + 'm ' + (s % 60) + 's'; };
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name);
+
+async function post(what) {
+  if (!confirm(what === 'skip' ? 'Kill the running step and go on with the next?' : 'Kill the running step and end the run?')) return;
+  const r = await fetch('/api/' + what, { method:'POST', headers:{ 'X-Token': TOKEN } });
+  if (!r.ok) alert('refused: ' + r.status);
+}
+$('skip').onclick = () => post('skip'); $('stop').onclick = () => post('stop');
+
+function render(s) {
+  const c = s.counts, total = s.steps.length || 1;
+  $('counts').textContent = `${c.done} done · ${c.running} running · ${c.skipped} skipped · ${c.failed} failed · ${c.pending} pending · finished steps took ${fmt(s.finished_seconds)}`;
+  $('bar').replaceChildren(...['done','running','skipped','failed'].map(k => { const e = document.createElement('span'); e.style.width = (100 * c[k] / total) + '%'; e.style.background = css('--' + ({done:'ok',running:'run',skipped:'skip',failed:'bad'})[k]); return e; }));
+  const m = s.machine.filter(p => !p.error), last = m[m.length - 1];
+  const warn = [];
+  if (last) {
+    if (last.ac === false) warn.push('Not on AC power: timings taken now are not valid.');
+    if (last.governor && last.governor !== 'performance') warn.push('CPU governor is ' + last.governor + ', not performance.');
+    if (last.profile && last.profile !== 'performance') warn.push('Power profile is ' + last.profile + ', not performance.');
+  }
+  if (c.failed) warn.push(c.failed + ' step(s) failed; the run has stopped at the first failure.');
+  $('warnings').replaceChildren(...warn.map(t => { const d = document.createElement('div'); d.className = 'card warn'; d.textContent = t; return d; }));
+  const r = s.running;
+  $('runName').textContent = r ? r.name : 'idle (no step running)';
+  $('runElapsed').textContent = r ? 'elapsed ' + fmt(r.elapsed) : '';
+  $('skip').disabled = $('stop').disabled = !r;
+  const log = $('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+  log.textContent = r ? (r.log_tail || '(no output yet)') : ''; if (atEnd) log.scrollTop = log.scrollHeight;
+  spark($('mhz'), m.map(p => p.mhz), css('--run')); spark($('load'), m.map(p => p.load), css('--warn')); spark($('rows'), m.map(p => p.rows), css('--ok'));
+  $('mhzNow').textContent = last && last.mhz ? Math.round(last.mhz) + ' MHz now' : '';
+  $('loadNow').textContent = last ? last.load.toFixed(2) + ' now' : '';
+  $('rowsNow').textContent = last ? last.rows + ' rows now' : '';
+  const groups = {};
+  s.steps.forEach(st => (groups[st.group] ||= []).push(st));
+  const root = document.createDocumentFragment();
+  for (const [g, list] of Object.entries(groups)) {
+    const det = document.createElement('details'); det.open = open.has(g) || list.some(x => x.status === 'running');
+    det.ontoggle = () => det.open ? open.add(g) : open.delete(g);
+    const sum = document.createElement('summary'); sum.textContent = `${g}: ${list.filter(x => x.status === 'done').length}/${list.length} done`; det.appendChild(sum);
+    const t = document.createElement('table');
+    list.forEach(st => {
+      const tr = t.insertRow();
+      tr.insertCell().textContent = st.name;
+      const chip = document.createElement('span'); chip.className = 'chip ' + st.status; chip.textContent = st.status; tr.insertCell().appendChild(chip);
+      tr.insertCell().textContent = st.seconds ? fmt(st.seconds) : '';
+      tr.insertCell().textContent = st.speedup ? st.speedup.toFixed(2) + '× ' + st.verdict : (st.rows ? st.rows + ' rows' : '');
+      tr.insertCell().textContent = st.status === 'running' && st.last_row ? st.last_row : '';
+    });
+    det.appendChild(t); root.appendChild(det);
+  }
+  $('steps').replaceChildren(root);
+}
+
+async function tick() {
+  try { render(await (await fetch('/api/state')).json()); } catch (e) { $('counts').textContent = 'server not reachable'; }
+}
+tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>
