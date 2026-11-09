@@ -36,7 +36,7 @@ def plot_time_split(path: Path) -> None:
     fig, axes = plt.subplots(1, 3, figsize=(10, 3.6))
     for ax, (name, _, develop, fast, model) in zip(axes, shares()):
         ax.bar(['develop', 'fast path'], [model, model], color='#2a7ab0', label='model')
-        ax.bar(['develop', 'fast path'], [develop - model, fast - model], bottom=[model, model], color='#d9a441', label='everything else')
+        ax.bar(['develop', 'fast path'], [develop - model, fast - model], bottom=[model, model], color='#d9a441', label='everything else (see profile figure)')
         ax.set_title(f'{name}  ({MEASURED[name]:.2f}x)')
         ax.set_ylabel('seconds per fit')
         for x, total in enumerate([develop, fast]):
@@ -67,6 +67,30 @@ def plot_ceilings(path: Path) -> None:
     fig.savefig(path, dpi=130)
 
 
+# One cProfile run of a qens-40 fit, one CPU (shares of the profiled time; profiling inflates call-heavy code, so these are indicative only)
+PROFILE = {
+    'develop': {'unique-name generation': 58, 'model': 9, 'asteval + scipp + lmfit code': 7, 'remainder (Parameter arithmetic, cascade, builtins)': 26},
+    'fast path (B)': {'unique-name generation': 30, 'model': 39, 'asteval + scipp + lmfit code': 8, 'remainder (Parameter arithmetic, cascade, builtins)': 23},
+}
+COLOURS = ['#c0504d', '#2a7ab0', '#8a8a8a', '#d9a441']
+
+
+def plot_profile(path: Path) -> None:
+    fig, ax = plt.subplots(figsize=(7, 4))
+    bottoms = np.zeros(len(PROFILE))
+    for i, category in enumerate(next(iter(PROFILE.values()))):
+        values = np.array([PROFILE[run][category] for run in PROFILE])
+        ax.bar(list(PROFILE), values, bottom=bottoms, color=COLOURS[i], label=category)
+        for x, (v, b) in enumerate(zip(values, bottoms)):
+            ax.text(x, b + v / 2, f'{v}%', ha='center', va='center', fontsize=8, color='white')
+        bottoms += values
+    ax.set_ylabel('share of profiled time (%)')
+    ax.set_title('qens-40, one cProfile run (indicative)')
+    ax.legend(fontsize=7, loc='upper left', bbox_to_anchor=(1.0, 1.0))
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+
+
 def plot_progress(path: Path) -> None:
     """Achieved speed-up against the ceiling for removing all non-model work."""
     names = list(DATA)
@@ -91,6 +115,7 @@ def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else 'benchmarks/figures')
     out.mkdir(parents=True, exist_ok=True)
     plot_time_split(out / 'amdahl_time_split.png')
+    plot_profile(out / 'amdahl_profile.png')
     plot_progress(out / 'amdahl_gain_vs_ceiling.png')
     plot_ceilings(out / 'amdahl_thread_ceiling.png')
 

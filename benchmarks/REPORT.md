@@ -49,7 +49,7 @@ Notes that change how the table reads:
 ## 3. What combination should give the best result
 
 **Gains do not multiply.** B, X+C and the scipy engine all remove the same thing, the per-evaluation bookkeeping, which is 81-91% of the
-`develop` time on QENS (Amdahl analysis, `AMDAHL.md`). Once that is gone, E and J have almost nothing left to remove inside the loop.
+`develop` time on QENS (Amdahl analysis, `AMDAHL.md`). Once that is gone, E and J add little: measured B + E is 4.12x / 3.59x / 3.72x against B alone 3.78x / 3.17x / 3.63x (+9% / +13% / +2%).
 
 | ceiling | qens-10 | qens-40 | qens-qtb-40 |
 |---|---|---|---|
@@ -69,8 +69,12 @@ Estimated best stack for QENS (an estimate, **not measured as a combination**; t
    slower than lmfit-native (B-scipy 3.50 / 2.68 / 1.84x vs B 3.78 / 3.17 / 3.63x), although the bare `least_squares` call is faster than lmfit
    (1.9x / 1.3x). So the cost sits in what `ScipyFitter` adds around the call (error step, write-back, possible `trf` re-run: 18 iterations
    on qtb-40 vs 6-8) and is probably removable. This is a hypothesis, not a finding.
-4. **E and J** are cheap, independent and mostly about construction and the remaining Parameter work: E for big models (many live objects),
-   J for code that still builds `Parameter` expressions. They do not add to the fit-loop gain once X+C or B is in place.
+4. **E and J** are cheap and independent. Measured, E on top of B adds +9% / +13% / +2% (it removes the name scan paid by the ~1280 temporary
+   `Parameter`s the write-back still creates; a profile put that at 30% of the fast path, but profiling inflates it). J acts where `Parameter`
+   expressions are still built per evaluation. The post-fit write-back (one asteval cascade per parameter) is the part of the fast path that neither
+   removes; compiling it, as C does inside the loop, is an untested next step.
+5. **The model call itself** is about 40% Python/NumPy dispatch on spectra of 160 points: one 2-D call for all spectra was 1.6-1.8x faster than the
+   per-spectrum loop on `qens-10` / `qens-40` (equal to 1e-12; qtb and models with background or convolution terms not tried).
 
 ## 4. Proposed course of action (for the ADR discussion)
 
@@ -81,7 +85,7 @@ Ordered by value for `dynamics-lib` per unit of risk. Items 1-3 need no new rese
    audit findings F2/F3/F5/F6/F8 and B2 (Scipp variables are not picklable, so `Parameter` cannot be pickled; relevant for any parallel work).
 1. **Compiled dependent expressions with exact variance (C, wired into the fit path).** Transparent, 2.6-3.8x on dependent-heavy fits, no API
    change. Needs a decision on SymPy as an optional dependency (it is only in the spike environment now) and a rule for the fallbacks.
-2. **Fast unique-name generator (E).** One function, 200x cheaper object creation at large sizes, same names in tested sequences. (For the A/B it
+2. **Fast unique-name generator (E).** One function, 200x cheaper object creation at large sizes, +2-13% on top of B, same names in tested sequences. (For the A/B it
    stays in `_fast/` by the developer's ruling; for a real change it belongs in `global_object/`. Open: does anything outside tests rely on
    "highest live number + 1" naming?)
 3. **A native-model protocol for new `dynamics-lib` components (B).** Components expose a vectorised `f(x, p)` and compute their own dependents; the

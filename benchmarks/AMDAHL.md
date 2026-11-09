@@ -29,6 +29,14 @@ about 56%, 66% and 77% of the possible gain on a log scale (`log(achieved)/log(c
 
 ![Seconds per fit, split into model and everything else](figures/amdahl_time_split.png)
 
+![What the fit spends time on, from one profile](figures/amdahl_profile.png)
+
+"Everything else" in the first figure is a remainder (fit time minus evaluations x one model call). One `cProfile` run of a `qens-40` fit
+(one CPU; profiling inflates call-heavy code, develop 3.4 s profiled against 1.48 s real, so read the shares as indicative) splits it:
+**unique-name generation is 58% of the develop fit and 30% of the fast path** (1280 temporary `Parameter`s are still created per fast fit, by asteval
+evaluating the dependents in the write-back after convergence, each paying the registry scan); the model is 9% and 39%. Measured gain of removing it
+(Test E on top of B): 4.12x / 3.59x / 3.72x against 3.78x / 3.17x / 3.63x, i.e. about +9% / +13% / +2%, much less than the profile share suggests.
+
 ![Achieved speed-up against the ceiling](figures/amdahl_gain_vs_ceiling.png)
 
 ## What is left in the fast path (B)
@@ -67,6 +75,9 @@ at most about 2.6x on the Q x T x B grid. These are ceilings: they ignore thread
 ![Amdahl ceiling for threading the model](figures/amdahl_thread_ceiling.png)
 
 Figures are made by `python -m benchmarks.harness.amdahl_plots` from the numbers in the input table above.
+
+A batched 2-D model call (all spectra in one array expression, `benchmarks/harness/batched_model.py`) took 0.290 -> 0.178 ms on `qens-10` and 1.216 -> 0.691 ms
+on `qens-40` (1.63x, 1.76x, equal to 1e-12): about 40% of one model call is Python/NumPy dispatch, not arithmetic.
 
 ## What would move the ceiling
 
