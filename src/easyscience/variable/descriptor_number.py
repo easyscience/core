@@ -472,8 +472,10 @@ class DescriptorNumber(DescriptorBase):
                     raise UnitError(
                         f'Values with units {self.unit} and {other.unit} cannot be added'
                     ) from None
-                new_value = self.full_value + other.full_value
-                other._convert_unit(original_unit)
+                try:
+                    new_value = self.full_value + other.full_value
+                finally:
+                    other._convert_unit(original_unit)
             else:
                 new_value = self.full_value + other.full_value
         else:
@@ -503,8 +505,10 @@ class DescriptorNumber(DescriptorBase):
                     raise UnitError(
                         f'Values with units {self.unit} and {other.unit} cannot be subtracted'
                     ) from None
-                new_value = self.full_value - other.full_value
-                other._convert_unit(original_unit)
+                try:
+                    new_value = self.full_value - other.full_value
+                finally:
+                    other._convert_unit(original_unit)
             else:
                 new_value = self.full_value - other.full_value
         else:
