@@ -142,3 +142,11 @@ def test_check_pattern_catches_permuted_columns():
     uses[:, 0] = np.array([True, False, False, False])
     with pytest.raises(ValueError, match='declared pattern'):
         check_pattern(_residual, np.linspace(0.6, 1.9, 7), uses, SIZES)
+
+
+def test_check_pattern_does_not_raise_on_a_correct_pattern_with_strong_curvature():
+    """Finite-difference error of a correct Jacobian may exceed the prediction tolerance; only a dense miss is an error."""
+    def residual(p):
+        return np.concatenate([np.exp(30.0 * p[0] * x) * p[1 + i] for i, x in enumerate(XS)])
+    uses = np.hstack([np.ones((4, 1), bool), np.eye(4, dtype=bool)])
+    check_pattern(residual, np.array([1.0, 1.0, 1.1, 0.9, 1.2]), uses, SIZES)

@@ -14,6 +14,7 @@ from collections.abc import Sequence
 import numpy as np
 
 _STEP = np.sqrt(np.finfo(float).eps)  # scipy's '2-point' relative step
+_CHECK_TOLERANCE = 5e-3  # per-spectrum relative prediction error that triggers the dense check
 
 
 def column_groups(uses: np.ndarray) -> list[np.ndarray]:
@@ -113,24 +114,30 @@ def check_pattern(
     p = np.asarray(p, dtype=float)
     uses = np.asarray(uses, dtype=bool)
     r0 = np.asarray(residual(p))
-    jac = make_jacobian(residual, uses, sizes)
-    jacobian = jac(p)
+    jacobian = make_jacobian(residual, uses, sizes)(p)
+    offsets = np.concatenate([[0], np.cumsum(sizes)]).astype(int)
     rng = np.random.default_rng(0)
+    suspicious = False
     for _ in range(directions):
         step = rng.choice([-1.0, 1.0], size=p.size) * 1e-6 * np.maximum(1.0, np.abs(p))
         actual = np.asarray(residual(p + step)) - r0
-        if np.linalg.norm(actual - jacobian @ step) <= 1e-4 * np.linalg.norm(actual) + 1e-300:
-            continue
-        offsets = np.concatenate([[0], np.cumsum(sizes)]).astype(int)
-        h = _STEP * np.where(p >= 0, 1.0, -1.0) * np.maximum(1.0, np.abs(p))
-        dense = np.empty((r0.size, p.size))
-        for j in range(p.size):
-            shifted = p.copy()
-            shifted[j] += h[j]
-            dense[:, j] = (np.asarray(residual(shifted)) - r0) / ((p[j] + h[j]) - p[j])
-        declared = np.zeros_like(dense, dtype=bool)
-        for i in range(len(sizes)):
-            declared[offsets[i] : offsets[i + 1]] = uses[i]
-        scale = max(np.abs(dense).max(), np.finfo(float).tiny)
-        missed = np.flatnonzero((np.abs(dense) * ~declared > rtol * scale).any(axis=0))
+        error = actual - jacobian @ step
+        # per spectrum: a missed entry is a large share of its own block; the forward-difference error of a correct Jacobian is ~1e-4
+        suspicious |= any(
+            np.linalg.norm(error[a:b]) > _CHECK_TOLERANCE * np.linalg.norm(actual[a:b]) + 1e-300 for a, b in zip(offsets[:-1], offsets[1:])
+        )
+    if not suspicious:
+        return
+    h = _STEP * np.where(p >= 0, 1.0, -1.0) * np.maximum(1.0, np.abs(p))
+    dense = np.empty((r0.size, p.size))
+    for j in range(p.size):
+        shifted = p.copy()
+        shifted[j] += h[j]
+        dense[:, j] = (np.asarray(residual(shifted)) - r0) / ((p[j] + h[j]) - p[j])
+    declared = np.zeros_like(dense, dtype=bool)
+    for i in range(len(sizes)):
+        declared[offsets[i] : offsets[i + 1]] = uses[i]
+    scale = max(np.abs(dense).max(), np.finfo(float).tiny)
+    missed = np.flatnonzero((np.abs(dense) * ~declared > rtol * scale).any(axis=0))
+    if missed.size:  # none missed: the prediction error was finite-difference noise, not a wrong pattern
         raise ValueError(f'declared pattern misses parameter(s) {missed.tolist()}: they change rows of spectra that `uses` does not list for them.')
