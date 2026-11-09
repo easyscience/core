@@ -413,3 +413,69 @@ One CPU pinned, AC power, three repeats. All engines equal to stock lmfit (chi2 
 - DREAM: 1.35x on a 10-parameter model, none on 3-parameter models; engine-level only (public `Sampler` unchanged).
 
 - Test H (2026-11-08): sampling backends vs DREAM; no backend meets the half-time criterion on any workload (dynesty ~12x slower at 10 parameters, pymc DEMetropolisZ ~1.8x slower). See benchmarks/PLAN-test-h.md.
+
+## QENS core re-run, 2026-11-09 (quick local proof of concept, one machine, not a benchmark)
+
+Scope as ruled by the developer: QENS workloads only, one CPU (external `taskset -c 0`), wall power, `performance` profile and governor.
+Base is `develop` (5660552); head is this branch (5aca046 for the comparison code). Raw data: `benchmarks/results/full-rerun-2026-11-09/`.
+Every row passed the equality gate (same `chi2`, same parameters within tolerance) or the step would have failed. 15 timed fits per
+side, interleaved. Treat the ratios as indications for the ADR discussion, not as published timings.
+
+Speed-up = base median / head median. "Verdict" is the harness's range test (`head faster` = the two timing ranges do not overlap).
+
+| head variant | workload | base (s) | head (s) | speed-up | evaluations base / head | verdict |
+|---|---|---|---|---|---|---|
+| B: native model, fast fitter (lmfit) | qens-10 | 0.176 | 0.047 | 3.78 | 57 / 57 | head faster |
+| B | qens-40 | 1.481 | 0.468 | 3.17 | 221 / 221 | head faster |
+| B | qens-qtb-40 | 4.667 | 1.287 | 3.63 | 740 / 740 | head faster |
+| B-scipy: native model, scipy least squares | qens-10 | 0.175 | 0.050 | 3.50 | 57 / 6 | head faster |
+| B-scipy | qens-40 | 1.436 | 0.537 | 2.68 | 221 / 6 | head faster |
+| B-scipy | qens-qtb-40 | 4.605 | 2.505 | 1.84 | 740 / 18 | head faster |
+| X: legacy models, fast adapter (lmfit) | qens-10 | 0.177 | 0.062 | 2.86 | 57 / 57 | indistinguishable (one slow head repeat, spread 0.23 s) |
+| X | qens-40 | 1.445 | 0.562 | 2.57 | 221 / 221 | head faster |
+| X | qens-qtb-40 | 4.682 | 1.561 | 3.00 | 740 / 740 | head faster |
+| X-scipy: legacy models, scipy | qens-10 | 0.178 | 0.066 | 2.69 | 57 / 6 | indistinguishable (spread 0.21 s) |
+| X-scipy | qens-40 | 1.429 | 0.642 | 2.23 | 221 / 6 | head faster |
+| X-scipy | qens-qtb-40 | 4.871 | 3.201 | 1.52 | 740 / 18 | head faster |
+| J: stock fit with fast `Parameter` patch | qens-10 | 0.176 | 0.151 | 1.17 | 57 / 57 | head faster |
+| J | qens-40 | 1.444 | 1.341 | 1.08 | 221 / 221 | head faster |
+| J | qens-qtb-40 | 4.603 | 4.265 | 1.08 | 740 / 740 | indistinguishable |
+
+The evaluation counts of the scipy rows are not comparable with lmfit's (scipy counts iterations only, lmfit counts every call
+including finite-difference Jacobian calls).
+
+Readings:
+1. **Dropping the per-evaluation machinery gives 3-4x on all three QENS workloads** (B, lmfit kept: 3.78x, 3.17x, 3.63x), for the
+   same `chi2` and the same number of evaluations. The new Q x T x B workload (`qens-qtb-40`, 45 free parameters, diamond-shaped
+   dependents) behaves like the others.
+2. **Legacy models gain 2.6-3.0x without changing the model code** (X), which is the case an existing user hits.
+3. **Replacing lmfit by scipy did not help on QENS here**: B-scipy is slower than B on all three (0.050 vs 0.047, 0.537 vs 0.468,
+   2.505 vs 1.287 s), most on `qens-qtb-40`. Why was not investigated (the cause is unknown; ruling: investigate after the re-run).
+   The earlier synthetic result (scipy 4-8x faster than lmfit) does not carry over to these workloads.
+4. **Test J (fast `Parameter`) is small on fits**: 1.17x, 1.08x, 1.08x. Micro-benchmark (`j-parameter-micro.jsonl`): `add_same_unit`
+   1.45x, `mul_number` 1.39x, `mul_mixed_units` 1.39x, `divide` 1.40x, `add_converting` 1.26x, `unit_read` 4.5x, `copy` 1.02x, `create` 1.02x.
+   Against the bar in `PLAN-test-j.md`: the micro part passes (>= 1.3x on `add_same_unit` and `mul_number`). The fit part (>= 1.1x
+   on qens-10 and qens-40, beyond noise) is met on qens-10 (1.17x) and missed on qens-40 (1.08x); the two dependent-* workloads
+   named in the bar were not run (out of scope). So J is only partly evaluated; its other value is closing audit finding B1
+   (units restored on a failed operator), which is independent of speed.
+5. **Test C (lmfit overhead) on QENS** (`c-lmfit-overhead-qens-*.log`, medians of 5, equal `chi2` in all drivers):
+
+| driver | qens-10 (s) | qens-40 (s) |
+|---|---|---|
+| lmfit, covariance on | 0.056 | 0.545 |
+| lmfit, `calc_covar=False` | 0.054 | 0.639 |
+| lmfit, uncertainty step stubbed | 0.065 | 0.748 |
+| scipy `least_squares` lm | 0.029 | 0.419 |
+| scipy `least_squares` trf, bounded | 0.037 | 0.839 |
+
+   On `qens-10` scipy `lm` is 1.9x faster than lmfit; on `qens-40` only 1.3x, and bounded `trf` is slower than lmfit. The lmfit rows
+   on `qens-40` are not ordered as expected (stubbing a step should not cost time), which points at run-to-run noise of
+   +/- 0.1-0.2 s; no claim is made from differences inside that. These numbers do not include the post-fit exact variance of the
+   adapter (not isolated in this run; unverified).
+
+Not run in this pass (deferred by the developer): G2 (DREAM on QENS), D, E, H, I, FG and all generic workloads. Their earlier results
+above stay as recorded. Test A micro steps ran (`a-*.log`) and finished without failure; their numbers were not re-read for this section.
+
+Fixed along the way: the first attempt used in-process pinning, which left 22 of 23 threads of the `--threads 1` comparisons on all 12
+CPUs (checked in `/proc`); those results were discarded and the steps re-run under an external `taskset`. The Test C harness crashed on
+multi-spectrum workloads and now handles them.

@@ -26,14 +26,22 @@ from scipy.optimize import least_squares
 
 from benchmarks.harness.workloads import WORKLOADS
 from easyscience._fast.fast_fitter import FastFitter
+from easyscience._fast.fast_fitter import FastMultiFitter
 
 
 def _lmfit(workload, calc_covar: bool) -> tuple[float, int, float]:
-    fitter = FastFitter(workload.obj, workload.native_fit_function, parameters=workload.native_parameters)
     kwargs = {} if calc_covar else {'engine_kwargs': {'calc_covar': False}}
+    if workload.multi:  # one joint fit over all spectra
+        fitter = FastMultiFitter(workload.obj, workload.native_fit_function, parameters=workload.native_parameters)
+    else:
+        fitter = FastFitter(workload.obj, workload.native_fit_function, parameters=workload.native_parameters)
     start = time.perf_counter()
-    result = fitter.fit(workload.x, workload.y, weights=workload.weights, **kwargs)
-    return time.perf_counter() - start, int(result.n_evaluations), float(result.chi2)
+    results = fitter.fit(x=workload.x, y=workload.y, weights=workload.weights, **kwargs)
+    elapsed = time.perf_counter() - start
+    results = results if workload.multi else [results]
+    counts = {int(r.n_evaluations) for r in results}
+    assert len(counts) == 1, f'results of one joint fit disagree on the evaluation count: {counts}'  # one count is reported for the fit
+    return elapsed, counts.pop(), float(sum(r.chi2 for r in results))
 
 
 @contextmanager
@@ -57,10 +65,16 @@ def _scipy(workload, method: str) -> tuple[float, int, float]:
     p0 = np.array([q.value for q in parameters])
     low = np.array([q.min for q in parameters])
     high = np.array([q.max for q in parameters])
-    function, x, y, w = workload.native_fit_function, workload.x, workload.y, workload.weights
+    if workload.multi:  # joint residual: the spectra concatenated, as the multi-dataset fit minimises
+        parts = list(zip(workload.native_fit_function, workload.x, workload.y, workload.weights))
 
-    def residual(p):
-        return (function(x, p) - y) * w
+        def residual(p):
+            return np.concatenate([(f(x, p) - y) * w for f, x, y, w in parts])
+    else:
+        function, x, y, w = workload.native_fit_function, workload.x, workload.y, workload.weights
+
+        def residual(p):
+            return (function(x, p) - y) * w
 
     start = time.perf_counter()
     if method == 'lm':
@@ -80,7 +94,7 @@ DRIVERS = {
 
 
 def measure(name: str, repeats: int = 5) -> dict[str, dict[str, float]]:
-    """Median seconds, evaluations and chi2 per driver for single-dataset workload ``name``."""
+    """Median seconds, evaluations and chi2 per driver for workload ``name`` (single or multi-dataset)."""
     rows = {}
     for label, driver in DRIVERS.items():
         runs = [driver(WORKLOADS[name]()) for _ in range(repeats)]
@@ -97,7 +111,7 @@ def main() -> None:
     parser.add_argument('name')
     parser.add_argument('--repeats', type=int, default=5)
     args = parser.parse_args()
-    print(f'{args.name}  (single dataset, native model)')
+    print(f'{args.name}  (native model)')
     for label, row in measure(args.name, args.repeats).items():
         print(f"{label:36s} {row['median_s']:9.4f} s  evals {row['evaluations']:6d}  chi2 {row['chi2']:.6g}")
 
