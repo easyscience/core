@@ -1,6 +1,7 @@
 # Speeding up easyscience-core fits: synthesis of the A/B programme (draft input for the ADR)
 
-Status 2026-11-09. Every number is copied from `RESULTS.md`, `AMDAHL.md`, `PLAN-test-*.md` or the raw files in `results/`; nothing
+Status 2026-11-09, after Test K. This branch is an experiment (a set of A/B tests), not a development branch: its output is the findings below, for the ADR
+discussion, not a change to merge. Every number is copied from `RESULTS.md`, `AMDAHL.md`, `PLAN-test-*.md` or the raw files in `results/`; nothing
 here is new measurement. All timings are quick local proofs of concept on one laptop (6 cores, 12 threads), not benchmarks. Target use:
 `dynamics-lib` (QENS: many spectra, shared parameters, dependent widths, Q x T x B grids). "x" means base median / head median
 against `develop` 5660552. Every speed-up listed passed an equality gate against `develop` (same chi2 and parameters; looser for
@@ -59,26 +60,27 @@ Notes that change how the table reads:
 | model share of the fast-path time | 35% | 55% | 68% |
 | Amdahl ceiling for threading the model (12 threads, perfect scaling of the Jacobian) | 1.4x | 2.0x | 2.6x |
 
-Estimated best stack for QENS (an estimate, **not measured as a combination**; the nested runs were `B`, `B+scipy`, `X+C`, `X+C+scipy`, `J` separately):
-1. **Compiled dependents + adapter (X+C) for legacy models, native `f(x, p)` for new components**, both lmfit-based: 2.6-3.8x, ~3.6x with a native model.
-   This is the part that is solid and repeated.
-2. **Remaining headroom is in the model call count, not in more bookkeeping removal**: the Jacobian makes `P` model calls per iteration
-   (13-45 here) and the model is 35-68% of what is left. A sparse Jacobian (a scale parameter touches one spectrum) or analytic derivatives
-   would cut calls by up to a factor `P`; threads can give at most 1.4-2.6x. Not measured, and the largest unexplored lever.
-3. **Scipy driver**: its isolated gain is large for many dependent-free parameters (10.5x at 1000), but on QENS the end-to-end `ScipyFitter` is
-   slower than lmfit-native (B-scipy 3.50 / 2.68 / 1.84x vs B 3.78 / 3.17 / 3.63x), although the bare `least_squares` call is faster than lmfit
-   (1.9x / 1.3x). So the cost sits in what `ScipyFitter` adds around the call (error step, write-back, possible `trf` re-run: 18 iterations
-   on qtb-40 vs 6-8) and is probably removable. This is a hypothesis, not a finding.
-4. **E and J** are cheap and independent. Measured, E on top of B adds +9% / +13% / +2% (it removes the name scan paid by the ~1280 temporary
-   `Parameter`s the write-back still creates; a profile put that at 30% of the fast path, but profiling inflates it). J acts where `Parameter`
-   expressions are still built per evaluation. The post-fit write-back (one asteval cascade per parameter) is the part of the fast path that neither
-   removes; compiling it, as C does inside the loop, is an untested next step.
-5. **The model call itself** is about 40% Python/NumPy dispatch on spectra of 160 points: one 2-D call for all spectra was 1.6-1.8x faster than the
-   per-spectrum loop on `qens-10` / `qens-40` (equal to 1e-12; qtb and models with background or convolution terms not tried).
+Test K (native model, scipy `lm`, grouped finite-difference Jacobian, declared pattern checked every fit) was measured after the table above:
+4.35x / 6.21x / 6.09x over develop on `qens-10` / `qens-40` / `qens-qtb-40` (vs B alone 3.78x / 3.17x / 3.63x; `qens-qtb-40` is a stress case, not a realistic analysis).
+
+Best configuration measured, per kind of model (every combination named here was measured as one run; nothing else was stacked):
+1. **Native `f(x, p)` models: scipy `lm` with the grouped Jacobian (K)**: 4.4x / 6.2x / 6.1x, 1.1x / 2.0x / 1.7x faster than the lmfit fast path (B).
+   Needs a native model and a declared parameter-to-spectrum pattern; refuses a wrong pattern at the start of the fit.
+2. **Legacy models (existing `Parameter`-reading code): X + C** (compiled dependents, direct writes, exact variance), lmfit-based: 2.6-3.0x on QENS
+   (earlier runs up to 3.9x on dependent-heavy synthetic workloads). K is not available there, because the pattern cannot be known from outside.
+3. **What cost the time was the number of model calls per iteration, not the engine.** The scipy engine was slower than lmfit-native on QENS (B-scipy 3.50 / 2.68 / 1.84x vs
+   B 3.78 / 3.17 / 3.63x) with finite differences over all `P` parameters, and 2.0x faster than lmfit-native once those calls were grouped. That fits the reading
+   that the earlier slowness was the Jacobian's `P` model calls, not wrapper overhead; it was not tested separately.
+4. **E and J** are cheap and independent. E on top of B adds +9% / +13% / +2% (it removes the name scan paid by the ~1280 temporary `Parameter`s the write-back still creates;
+   a profile put that at 30% of the fast path, but profiling inflates it). E was not run together with K. J acts where `Parameter` expressions are still built per evaluation.
+5. **The model call itself** is about 40% Python/NumPy dispatch on spectra of 160 points: one 2-D call for all spectra was 1.6-1.8x faster than the per-spectrum
+   loop on `qens-10` / `qens-40` (equal to 1e-12; qtb and models with background or convolution terms not tried). Not combined with K.
+6. **The Amdahl ceilings above describe the fast path before K.** With 4-6 Jacobian calls per iteration instead of 14-46 the model share of the run is much smaller, so the
+   threading ceilings (1.4-2.6x) no longer apply to it; the remainder (optimiser steps, Python overhead, the check) was not profiled.
 
 ## 4. Proposed course of action (for the ADR discussion)
 
-Ordered by value for `dynamics-lib` per unit of risk. Items 1-3 need no new research.
+Ordered by value for `dynamics-lib` per unit of risk.
 
 0. **Correctness first, no speed claim** (upstream PRs): B1 `try/finally` for the unit restore in the operators; NaN bounds from
    `inf / inf` in `Parameter.__truediv__` (new finding: `Parameter(1.0) / Parameter(-2.0, max=-1.0)` gives `(nan, nan)` bounds instead of `(-inf, inf)`);
@@ -90,11 +92,12 @@ Ordered by value for `dynamics-lib` per unit of risk. Items 1-3 need no new rese
    "highest live number + 1" naming?)
 3. **A native-model protocol for new `dynamics-lib` components (B).** Components expose a vectorised `f(x, p)` and compute their own dependents; the
    same machinery then needs no asteval. This is the 3.6-3.8x path and the natural target for new code.
-4. **Investigate the scipy engine on QENS** (profile `ScipyFitter` around `least_squares`), then offer it as an optional engine for large
-   dependent-free fits (10x at 1000 parameters). Do not make it the default until the QENS result is understood.
-5. **Reduce the number of model calls**: grouped finite-difference Jacobian (Test K, measured): 4.4x / 6.2x over develop on qens-10 / -40, 6.1x on qens-qtb-40 (a stress case), with a per-fit check that refuses a wrong pattern. Native models only; the parameter-to-spectrum pattern is declared by the model.
+4. **Scipy engine with the grouped Jacobian for native QENS models (Test K)**: the best measured configuration (item 5 of section 3). The scipy engine without it was slower than lmfit on QENS, so
+   it should not be offered without the grouped Jacobian; the bounded fallback (`trf`) is covered, errors agree with the plain scipy engine in the unit tests.
+5. **Pattern declaration as part of the native-model protocol**: K needs which parameters each spectrum reads. Declared by the component author and verified at fit start (a wrong declaration raises; a dependence
+   that vanishes at both check points is missed). Per-spectrum parameters such as a background add one group each, shared ones one each. Next levers, unmeasured: analytic or symbolic derivatives of the few shared parameters, the batched model call.
 6. **`ParameterArray` / `DescriptorArray` as the parameter store** for `dynamics-lib` (Test A: 225x cheaper writes), after the audit's picklability finding.
-7. **Threads only for large models** (D: opt-in threaded exact kernels), and not before 5; the Amdahl ceiling on QENS is 1.4-2.6x.
+7. **Threads only for large models** (D: opt-in threaded exact kernels), after 5; the pre-K Amdahl ceiling on QENS was 1.4-2.6x and is not valid for the K configuration.
 8. **Test J**: decide between shipping the patch (1.3-1.45x per operation, 1.08-1.17x on fits) and shipping only the `try/finally` correctness fix (item 0).
 
 Rejected or parked: iminuit, BUMPS `lm`, fast-math and single-thread compiled kernels, `workers>1` for small fits, a `FastParameter` class (Test E),
@@ -102,8 +105,8 @@ wiring the fast DREAM engine into the public `Sampler` (only 1.34x at equal draw
 
 ## 5. What this report does not establish
 
-- No combined stack was measured: the combination in section 3 is argued from Amdahl shares and from the separate runs.
-- Test I (threads and independent fits) and G2 (DREAM on QENS) were built but never timed; D, E, H were not rerun in the latest QENS pass.
+- No stack beyond the configurations named in section 3 was measured (K with E, with C, or with the batched model were not run).
+- Test K baselines (`B`, `B-scipy`) are earlier runs, not interleaved with the K run. Test I (threads and independent fits) and G2 (DREAM on QENS) were built but never timed; D, E, H were not rerun in the latest QENS pass.
 - The cost of the exact variance step after each fit is not isolated (X on `qens-10` is 2.86x now vs 3.33x earlier; within the noise of one run).
 - Everything is one machine at one CPU on wall power. The developer's ruling is that real benchmarking happens elsewhere.
 - Dynamics-lib workloads other than the three QENS forms were not tried (no resolution convolution, no multi-component models).

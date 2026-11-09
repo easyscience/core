@@ -156,3 +156,9 @@ On these QENS fits the dominant remaining bottleneck depends on the size. Small 
 the finite-difference Jacobian (55-68%), where the Amdahl ceiling for threads is 2-3x, and where cutting the number of model
 calls (analytic or sparse Jacobian) is the lever that threads cannot match. The 3-4x already obtained comes from the 81-91% that was
 bookkeeping, not model.
+
+## After Test K
+
+The finite-difference Jacobian was the largest model-call cost for 40-spectrum fits, as estimated above. Grouping the columns (Test K, `RESULTS.md`) gave 4.35x / 6.21x / 6.09x
+over develop on `qens-10` / `qens-40` / `qens-qtb-40` against 3.78x / 3.17x / 3.63x for the fast path with lmfit, so the Amdahl tables above describe the situation *before* K. After K the model is called
+4-6 times per iteration instead of 14-46, so its share of the run, and with it the threading ceilings, drop; the new split (optimiser steps, Python overhead, the pattern check) was not profiled.
