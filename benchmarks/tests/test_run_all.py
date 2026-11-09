@@ -72,7 +72,7 @@ def test_plan_and_current_step_are_published_for_the_dashboard(tmp_path, monkeyp
     monkeypatch.setattr(run_all, '_run', lambda cmd, log, out: seen.append(json.loads((out / 'current.json').read_text())['name']) or 0)
     run_all.run_steps([dict(name='one', group='A', cmd=['x'])], tmp_path, dry_run=False)
     assert seen == ['one'] and not (tmp_path / 'current.json').exists()
-    assert json.loads((tmp_path / 'plan.json').read_text()) == [dict(name='one', group='A')]
+    assert json.loads((tmp_path / 'plan.json').read_text()) == [dict(name='one', group='A', expected_rows=None)]
 
 
 def test_skip_request_kills_the_step_marks_it_skipped_and_goes_on(tmp_path, monkeypatch):

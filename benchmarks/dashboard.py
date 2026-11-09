@@ -60,7 +60,39 @@ def _summary(out: Path, name: str) -> dict:
     return result
 
 
-def read_state(out: Path, now: float | None = None) -> dict:
+def load_history(out: Path, directories: list[Path] | None = None) -> dict[str, float]:
+    """
+    Seconds each step took in earlier runs: the newest run (by directory time) that finished the step wins. Without explicit
+    ``directories`` the sibling run directories of ``out`` are searched.
+    """
+    if directories is None:
+        directories = sorted((d for d in out.parent.iterdir() if d.is_dir() and d != out and (d / 'system.jsonl').exists()),
+                             key=lambda d: d.stat().st_mtime, reverse=True) if out.parent.exists() else []
+    seconds: dict[str, float] = {}
+    for directory in directories:
+        for line in _lines(directory / 'system.jsonl'):
+            row = json.loads(line)
+            if row.get('outcome', row.get('returncode')) == 0 and row['step'] not in seconds:
+                seconds[row['step']] = row['seconds']
+    return seconds
+
+
+def _expected(steps: list[dict], history: dict[str, float]) -> None:
+    """Add ``expected_s`` and ``expected_basis`` to each step: its time in an earlier run, else the mean of this run's finished steps of the group."""
+    finished = {}
+    for step in steps:
+        if step['status'] == 'done' and step['seconds']:
+            finished.setdefault(step['group'], []).append(step['seconds'])
+    for step in steps:
+        if step['name'] in history:
+            step['expected_s'], step['expected_basis'] = history[step['name']], 'earlier run'
+        elif step['group'] in finished:
+            step['expected_s'], step['expected_basis'] = sum(finished[step['group']]) / len(finished[step['group']]), 'group mean (rough)'
+        else:
+            step['expected_s'] = step['expected_basis'] = None
+
+
+def read_state(out: Path, now: float | None = None, history: dict[str, float] | None = None) -> dict:
     """Everything the page shows about the run, from the files ``run_all`` leaves in ``out``."""
     now = time.time() if now is None else now
     plan = _read_json(out / 'plan.json') or []
@@ -83,7 +115,9 @@ def read_state(out: Path, now: float | None = None) -> dict:
         else:
             status = 'pending'
         step = dict(entry, status=status, seconds=finished.get(name, {}).get('seconds'), **_summary(out, name))
+        step['expected_rows'] = entry.get('expected_rows')
         steps.append(step)
+    _expected(steps, history or {})
     running = None
     if current:
         log = out / f"{current['name']}.log"
@@ -95,8 +129,33 @@ def read_state(out: Path, now: float | None = None) -> dict:
         except OSError:
             tail = ''
         running = dict(name=current['name'], elapsed=now - current['started'], log_tail=tail)
+        step = next((s for s in steps if s['name'] == current['name']), None)
+        if step:
+            running['expected_s'], running['expected_basis'] = step['expected_s'], step['expected_basis']
+            running['overdue'] = bool(step['expected_s']) and running['elapsed'] > 1.5 * step['expected_s']
+            expected_rows = step.get('expected_rows')
+            if expected_rows and step.get('rows'):  # steps that announce their row count get an in-step estimate
+                fraction = min(step['rows'] / expected_rows, 1.0)
+                running['progress'] = fraction
+                if 0 < fraction < 1:
+                    running['eta_s'] = running['elapsed'] * (1 - fraction) / fraction
     counts = {status: sum(s['status'] == status for s in steps) for status in ('done', 'running', 'skipped', 'failed', 'pending')}
-    return dict(steps=steps, running=running, counts=counts, finished_seconds=sum(s['seconds'] or 0 for s in steps))
+    remaining, unknown = 0.0, 0
+    for step in steps:
+        if step['status'] == 'pending':
+            if step['expected_s']:
+                remaining += step['expected_s']
+            else:
+                unknown += 1
+    if running:
+        left = running.get('eta_s')
+        if left is None and running.get('expected_s'):
+            left = max(running['expected_s'] - running['elapsed'], 0.0)
+        remaining += left or 0.0
+        unknown += left is None
+    estimated = [s['expected_basis'] for s in steps if s['status'] in ('pending', 'running') and s['expected_basis']]
+    eta = dict(seconds=remaining, steps_without_estimate=unknown, rough=any('rough' in b for b in estimated), from_history=any(b == 'earlier run' for b in estimated))
+    return dict(steps=steps, running=running, counts=counts, finished_seconds=sum(s['seconds'] or 0 for s in steps), eta=eta)
 
 
 class Monitor:
@@ -128,10 +187,13 @@ class Monitor:
             return list(self.history)
 
 
+DEMO_STEPS = [('a-micro', 'A', 5, None), ('compare-B-qens-10-t1', 'B', 8, 3.3), ('compare-X-qens-40-t12', 'X', 8, 2.8),
+             ('compare-E-qens-10-t1', 'E', 8, 1.01), ('d-eval_t6', 'D', 40, None), ('h-sampling', 'H', 60, None), ('i-threaded_jacobian', 'I', 40, None)]
+
+
 def demo(out: Path) -> None:
     """Play a fake run into ``out`` (steps, log lines, rows, finished comparisons) so the page can be tried without ``run_all``."""
-    steps = [('a-micro', 'A', 5, None), ('compare-B-qens-10-t1', 'B', 8, 3.3), ('compare-X-qens-40-t12', 'X', 8, 2.8),
-             ('compare-E-qens-10-t1', 'E', 8, 1.01), ('d-eval_t6', 'D', 40, None), ('h-sampling', 'H', 60, None), ('i-threaded_jacobian', 'I', 40, None)]
+    steps = DEMO_STEPS
     (out / 'plan.json').write_text(json.dumps([dict(name=n, group=g) for n, g, *_ in steps]))
     for name, group, seconds, speedup in steps:
         started = time.time()
@@ -162,7 +224,7 @@ def demo(out: Path) -> None:
             handle.write(json.dumps(dict(step=name, seconds=time.time() - started)) + '\n')
 
 
-def make_handler(out: Path, monitor: Monitor, token: str):
+def make_handler(out: Path, monitor: Monitor, token: str, history: dict[str, float] | None = None):
     class Handler(BaseHTTPRequestHandler):
         def _local(self) -> bool:
             """Refuse requests addressed to another host name (DNS rebinding) or sent from another origin."""
@@ -190,7 +252,7 @@ def make_handler(out: Path, monitor: Monitor, token: str):
             if path == '/':
                 self._send(PAGE.read_text().replace('__TOKEN__', token).replace('__RUN__', out.name).encode(), 'text/html; charset=utf-8')
             elif path == '/api/state':
-                self._send(json.dumps(dict(read_state(out), machine=monitor.snapshot())).encode(), 'application/json')
+                self._send(json.dumps(dict(read_state(out, history=history), machine=monitor.snapshot())).encode(), 'application/json')
             elif path == '/favicon.ico':
                 self._send(b'', 'image/x-icon', 204)
             else:
@@ -213,6 +275,7 @@ def main() -> None:
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--demo', action='store_true', help='play a fake run so the page can be tried')
     parser.add_argument('--no-browser', action='store_true')
+    parser.add_argument('--history', type=Path, nargs='*', help='earlier run directories to estimate step times from (default: sibling run directories)')
     args = parser.parse_args()
     if args.demo:
         args.out = Path(tempfile.mkdtemp(prefix='dashboard-demo-'))
@@ -220,13 +283,15 @@ def main() -> None:
     elif args.out is None:
         parser.error('give the run directory, or --demo')
     args.out.mkdir(parents=True, exist_ok=True)
+    history = {name: float(seconds) for name, _, seconds, _ in DEMO_STEPS} if args.demo else load_history(args.out, args.history)
     monitor = Monitor(args.out)
     monitor.start()
     try:
-        server = ThreadingHTTPServer(('127.0.0.1', args.port), make_handler(args.out, monitor, secrets.token_urlsafe(16)))
+        server = ThreadingHTTPServer(('127.0.0.1', args.port), make_handler(args.out, monitor, secrets.token_urlsafe(16), history))
     except OSError as error:
         raise SystemExit(f'cannot listen on 127.0.0.1:{args.port} ({error}); pick another with --port')
     url = f'http://127.0.0.1:{args.port}/'
+    print(f'time estimates: {len(history)} steps from earlier runs' if history else 'time estimates: no earlier run found, using group means of this run (rough)', flush=True)
     print(f'dashboard for {args.out}: {url}  (Ctrl-C to close; the run is not affected)', flush=True)
     if not args.no_browser:
         webbrowser.open(url)

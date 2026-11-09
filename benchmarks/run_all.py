@@ -65,7 +65,7 @@ def build_steps(base: str) -> list[dict]:
     for mode in ('fit', 'dream'):
         steps.append(dict(name=f'fg-{mode}', group='FG', cmd=['taskset', '-c', '0', *_pixi(
             FAST_ENV, 'python', '-m', 'benchmarks.harness.engines_fg', mode, '{out}/fg-' + mode + '.jsonl', '--repeats', '3')]))
-    steps.append(dict(name='g2-dream', group='G2', cmd=['taskset', '-c', '0', *_pixi(
+    steps.append(dict(name='g2-dream', group='G2', expected_rows=1 + 3 * (3 * 2 + 1), cmd=['taskset', '-c', '0', *_pixi(
         FAST_ENV, 'python', '-m', 'benchmarks.harness.dream_g2', '{out}/g2-dream.jsonl', '--repeats', '3')]))
     steps.append(dict(name='h-sampling', group='H', cmd=['taskset', '-c', '0', *_pixi(
         SAMPLING_ENV, 'python', '-m', 'benchmarks.harness.sampling_h', '{out}/h-sampling.jsonl', '--seeds', '3')]))
@@ -106,7 +106,7 @@ def _run(cmd: list[str], log, out: Path) -> str | int:
 def run_steps(steps: list[dict], out: Path, dry_run: bool) -> None:
     out.mkdir(parents=True, exist_ok=True)
     if not dry_run:
-        (out / 'plan.json').write_text(json.dumps([dict(name=s['name'], group=s['group']) for s in steps]))
+        (out / 'plan.json').write_text(json.dumps([dict(name=s['name'], group=s['group'], expected_rows=s.get('expected_rows')) for s in steps]))
         for request in ('skip', 'stop'):
             (out / request).unlink(missing_ok=True)  # left over from an earlier run
     for step in steps:

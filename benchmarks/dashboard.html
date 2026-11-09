@@ -31,11 +31,12 @@ details { margin-top:6px; } summary { cursor:pointer; padding:4px 0; }
 <body>
 <main>
   <div class="row"><h1>Run: __RUN__</h1><span id="counts" class="muted"></span></div>
+  <div id="eta" class="card"></div>
   <div class="card"><div class="bar" id="bar" role="img" aria-label="progress"></div></div>
   <div id="warnings"></div>
   <div class="card" id="running">
     <h2>Running</h2>
-    <div class="row"><strong id="runName">idle</strong><span id="runElapsed" class="num muted"></span>
+    <div class="row"><strong id="runName">idle</strong><span id="runElapsed" class="num muted"></span><span id="runExpect" class="num"></span>
       <span><button id="skip" class="danger">Skip this step</button> <button id="stop" class="danger">Stop the run</button></span></div>
     <pre id="log"></pre>
   </div>
@@ -84,9 +85,20 @@ function render(s) {
   }
   if (c.failed) warn.push(c.failed + ' step(s) failed; the run has stopped at the first failure.');
   $('warnings').replaceChildren(...warn.map(t => { const d = document.createElement('div'); d.className = 'card warn'; d.textContent = t; return d; }));
+  const e = s.eta, parts = [];
+  if (s.steps.length && (c.pending || c.running)) {
+    parts.push('Remaining ≈ ' + fmt(e.seconds) + (e.steps_without_estimate ? ' + ' + e.steps_without_estimate + ' step(s) with no estimate' : ''));
+    parts.push(e.from_history ? 'based on step times of an earlier run' : 'no earlier run found: group means of this run, rough');
+    if (e.rough && e.from_history) parts.push('some steps rough');
+  } else if (s.steps.length) parts.push('All steps finished.');
+  $('eta').textContent = parts.join(' · '); $('eta').className = 'card muted';
   const r = s.running;
   $('runName').textContent = r ? r.name : 'idle (no step running)';
   $('runElapsed').textContent = r ? 'elapsed ' + fmt(r.elapsed) : '';
+  const ex = $('runExpect'); ex.className = 'num';
+  if (r && r.progress !== undefined) ex.textContent = Math.round(100 * r.progress) + '% of rows' + (r.eta_s ? ', about ' + fmt(r.eta_s) + ' left' : '');
+  else if (r && r.expected_s) { ex.textContent = 'expected ~' + fmt(r.expected_s) + ' (' + r.expected_basis + ')' + (r.overdue ? ' — OVERDUE, consider skipping' : ''); if (r.overdue) ex.className = 'num failed'; }
+  else ex.textContent = '';
   $('skip').disabled = $('stop').disabled = !r;
   const log = $('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
   log.textContent = r ? (r.log_tail || '(no output yet)') : ''; if (atEnd) log.scrollTop = log.scrollHeight;
