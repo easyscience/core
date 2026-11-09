@@ -86,3 +86,19 @@ def test_requests_for_another_host_name_or_origin_are_refused(tmp_path):
         assert status('/api/skip', 'POST', **{'X-Token': 'secret', 'Origin': f'http://127.0.0.1:{port}'}) == 200
     finally:
         server.shutdown()
+
+
+def test_dashboard_needs_nothing_beyond_the_standard_library(tmp_path):
+    """Run with NumPy made unimportable: the dashboard is started with whatever ``python`` the user has."""
+    import subprocess
+    import sys
+
+    (tmp_path / 'plan.json').write_text(json.dumps([dict(name='cmp', group='B')]))
+    (tmp_path / 'cmp.done').touch()
+    side = dict(median_s=1.0, times_s=[1.0])
+    (tmp_path / 'cmp.json').write_text(json.dumps(dict(base=side, head=side)))
+    code = ("import sys, pathlib; sys.modules['numpy'] = None\n"
+            "from benchmarks import dashboard\n"
+            f"print(dashboard.read_state(pathlib.Path({str(tmp_path)!r}))['steps'][0]['verdict'])")
+    result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, cwd=str(dashboard.Path(__file__).parents[2]))
+    assert result.stdout.strip() == 'indistinguishable', result.stderr

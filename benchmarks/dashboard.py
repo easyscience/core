@@ -2,6 +2,9 @@
 Live view of a ``run_all`` directory in the browser (local only, no dependencies beyond the standard library).
 
     python -m benchmarks.dashboard benchmarks/results/full-rerun-2026-11-09 [--port 8765]
+    python -m benchmarks.dashboard --demo        # a fake run plays in a temporary directory: try the page without run_all
+
+Run it from the repository root (``-m benchmarks...`` needs it) and give the real directory name, not a placeholder.
 
 Shows every step with its status, the running step's log tail and rows, and the machine state over time (CPU frequency, load,
 AC power, governor), because a timing is only worth keeping while the machine stays in the state the run was meant for. Two
@@ -13,6 +16,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import tempfile
+import webbrowser
 import hmac
 import secrets
 import threading
@@ -23,6 +28,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from benchmarks.harness.system_state import system_snapshot
+from benchmarks.harness.verdict import verdict
 
 PAGE = Path(__file__).with_name('dashboard.html')
 LOG_TAIL_BYTES, ROW_CHARS, HISTORY_SECONDS, SAMPLE_SECONDS = 4000, 400, 3 * 3600, 5
@@ -50,8 +56,6 @@ def _summary(out: Path, name: str) -> dict:
         result.update(rows=len(rows), last_row=rows[-1][:ROW_CHARS])
     saved = _read_json(out / f'{name}.json')
     if isinstance(saved, dict) and 'base' in saved and 'head' in saved:
-        from benchmarks.harness.compare import verdict
-
         result.update(speedup=saved['base']['median_s'] / saved['head']['median_s'], verdict=verdict(saved['base'], saved['head']))
     return result
 
@@ -124,6 +128,40 @@ class Monitor:
             return list(self.history)
 
 
+def demo(out: Path) -> None:
+    """Play a fake run into ``out`` (steps, log lines, rows, finished comparisons) so the page can be tried without ``run_all``."""
+    steps = [('a-micro', 'A', 5, None), ('compare-B-qens-10-t1', 'B', 8, 3.3), ('compare-X-qens-40-t12', 'X', 8, 2.8),
+             ('compare-E-qens-10-t1', 'E', 8, 1.01), ('d-eval_t6', 'D', 40, None), ('h-sampling', 'H', 60, None), ('i-threaded_jacobian', 'I', 40, None)]
+    (out / 'plan.json').write_text(json.dumps([dict(name=n, group=g) for n, g, *_ in steps]))
+    for name, group, seconds, speedup in steps:
+        started = time.time()
+        (out / 'current.json').write_text(json.dumps(dict(name=name, started=started)))
+        outcome = 'done'
+        for tick in range(seconds):
+            time.sleep(1)
+            with open(out / f'{name}.log', 'a') as log:
+                log.write(f'{time.strftime("%H:%M:%S")} working on {name}: {tick + 1}/{seconds}\n')
+            if speedup is None and tick % 2 == 0:
+                with open(out / f'{name}.jsonl', 'a') as rows:
+                    rows.write(json.dumps(dict(step=name, tick=tick, median_s=0.1 + tick / 100)) + '\n')
+            if (out / 'stop').exists() or (out / 'skip').exists():
+                outcome = 'stop' if (out / 'stop').exists() else 'skip'
+                (out / outcome).unlink()
+                break
+        (out / 'current.json').unlink()
+        if outcome == 'stop':
+            return
+        if outcome == 'done':
+            if speedup is not None:
+                side = lambda m: dict(median_s=m, times_s=[m * 0.99, m, m * 1.01])  # noqa: E731
+                (out / f'{name}.json').write_text(json.dumps(dict(base=side(speedup), head=side(1.0))))
+            (out / f'{name}.done').touch()
+        else:
+            (out / f'{name}.skipped').touch()
+        with open(out / 'system.jsonl', 'a') as handle:
+            handle.write(json.dumps(dict(step=name, seconds=time.time() - started)) + '\n')
+
+
 def make_handler(out: Path, monitor: Monitor, token: str):
     class Handler(BaseHTTPRequestHandler):
         def _local(self) -> bool:
@@ -171,14 +209,27 @@ def make_handler(out: Path, monitor: Monitor, token: str):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('out', type=Path)
+    parser.add_argument('out', type=Path, nargs='?')
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--demo', action='store_true', help='play a fake run so the page can be tried')
+    parser.add_argument('--no-browser', action='store_true')
     args = parser.parse_args()
+    if args.demo:
+        args.out = Path(tempfile.mkdtemp(prefix='dashboard-demo-'))
+        threading.Thread(target=demo, args=(args.out,), daemon=True).start()
+    elif args.out is None:
+        parser.error('give the run directory, or --demo')
     args.out.mkdir(parents=True, exist_ok=True)
     monitor = Monitor(args.out)
     monitor.start()
-    server = ThreadingHTTPServer(('127.0.0.1', args.port), make_handler(args.out, monitor, secrets.token_urlsafe(16)))
-    print(f'dashboard for {args.out}: http://127.0.0.1:{args.port}/  (Ctrl-C to close; the run is not affected)', flush=True)
+    try:
+        server = ThreadingHTTPServer(('127.0.0.1', args.port), make_handler(args.out, monitor, secrets.token_urlsafe(16)))
+    except OSError as error:
+        raise SystemExit(f'cannot listen on 127.0.0.1:{args.port} ({error}); pick another with --port')
+    url = f'http://127.0.0.1:{args.port}/'
+    print(f'dashboard for {args.out}: {url}  (Ctrl-C to close; the run is not affected)', flush=True)
+    if not args.no_browser:
+        webbrowser.open(url)
     server.serve_forever()
 
 

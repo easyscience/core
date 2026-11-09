@@ -20,7 +20,7 @@ h1 { font-size:18px; margin:0; } h2 { font-size:13px; margin:0 0 8px; color:var(
 pre { margin:0; max-height:220px; overflow:auto; font:12px/1.4 ui-monospace, monospace; white-space:pre-wrap; word-break:break-all; }
 button { font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
 button.danger { border-color:var(--bad); color:var(--bad); }
-table { width:100%; border-collapse:collapse; } td, th { text-align:left; padding:3px 6px; border-bottom:1px solid var(--line); font-size:13px; }
+table { width:100%; border-collapse:collapse; table-layout:fixed; } td:nth-child(1) { width:34%; overflow-wrap:anywhere; } td:nth-child(2) { width:11%; } td:nth-child(3) { width:11%; } td:nth-child(4) { width:20%; } td:nth-child(5) { overflow-wrap:anywhere; } td, th { text-align:left; padding:3px 6px; border-bottom:1px solid var(--line); font-size:13px; }
 .chip { font-size:11px; padding:1px 7px; border-radius:10px; border:1px solid currentColor; white-space:nowrap; }
 .done { color:var(--ok); } .running { color:var(--run); } .failed { color:var(--bad); } .skipped { color:var(--skip); } .pending { color:var(--muted); }
 .grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); }

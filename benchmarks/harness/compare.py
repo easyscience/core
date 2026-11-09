@@ -19,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
+from benchmarks.harness.verdict import verdict  # noqa: F401  # also re-exported: callers and tests import it from here
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -80,18 +82,6 @@ def merge_runs(runs: list[dict]) -> dict:
         spread_s=max(times) - min(times),
     )
     return merged
-
-
-def verdict(base: dict, head: dict) -> str:
-    """
-    Say whether the timings separate: ``'head faster'`` / ``'head slower'`` only if the ranges
-    [min, max] of the two trees do not overlap, else ``'indistinguishable'``.
-    """
-    if max(head['times_s']) < min(base['times_s']):
-        return 'head faster'
-    if min(head['times_s']) > max(base['times_s']):
-        return 'head slower'
-    return 'indistinguishable'
 
 
 def interleaved_runs(
