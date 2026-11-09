@@ -82,6 +82,52 @@ Figures are made by `python -m benchmarks.harness.amdahl_plots` from the numbers
 4. **Independent spectra as independent fits** (Test I harness `independent_fits_i.py`): parallel over spectra with no shared serial
    part, but only valid when the spectra do not share parameters, which the QENS grids do.
 
+## Jacobian options (information gathering, 2026-11-09; nothing below is built or timed)
+
+Structure of the QENS problem (read from `benchmarks/harness/workloads.py`): spectrum `i` calls
+`scale_i * (f * Gauss + (1 - f) * Voigt(width_i))` with `width_i = hbar*D*Q_i**2 / (1 + D*Q_i**2*tau)`. So spectrum `i` depends on the shared
+parameters (`D`, `tau`, `frac`; `qens-qtb-40` has five) and on **its own** scale only. The residual is the concatenation over spectra, so the
+Jacobian is block-sparse: one dense block of shared columns plus one column per scale that is non-zero in a single block of rows.
+
+**Sparse finite differences by column grouping.** Columns whose non-zero rows do not overlap can be perturbed in the same model call. All 40 scale
+columns form one group, so a Jacobian costs (number of shared parameters + 1) calls instead of 43: 4 on `qens-40`, 6 on `qens-qtb-40` (estimate).
+- *How, in `_fast`:* give the engine the parameter-to-spectrum dependency (a list of the parameter indices each spectrum reads), build the groups, and
+  pass `jac=` (a callable) to `scipy.optimize.least_squares(method='lm')`, or `Dfun` to lmfit's `leastsq`. The callable perturbs one group per call and
+  fills the dense Jacobian from the rows of each column. Do **not** use scipy's own `jac_sparsity`: per its documentation it has no effect with `lm`,
+  and it forces the `lsmr` trust-region solver with `trf`, which may cost more per iteration on a problem this small (untested).
+- *Where the dependency comes from:* declared by the native model (cheapest and explicit); for legacy models it is not knowable from outside because the model
+  reads `Parameter`s freely, except by probing (perturb each parameter once and see which spectra change), which costs `P` calls once and can miss
+  accidental zeros.
+- *Tests:* (1) grouped Jacobian equals the full finite-difference Jacobian (`allclose`, rtol 1e-6) on `qens-10`, `qens-40`, `qens-qtb-40` at the start values and
+  at random points; (2) a counting model asserts calls per Jacobian = groups + 1; (3) a deliberately too-sparse pattern is caught by a dense check; (4) fit equality
+  against the existing scipy engine (values and chi2 rtol 1e-4, errors rtol 1e-3, evaluation counts not compared); (5) A/B with `--scipy` as the base.
+
+**Analytic columns for the scale parameters.** The model is exactly linear in `scale_i`, so `d model_i / d scale_i = model_i / scale_i`, available from the forward pass.
+Caveats: (a) the model must return the unscaled shape, or divide by `scale` (breaks at `scale = 0`, which is inside the allowed range 0 to 10); (b) it is exact only
+while nothing else multiplies the model differently (a background term or a convolution that is not linear in the scale would break it); (c) `scale` itself may be a dependent
+parameter (then the chain rule is needed); (d) residual weights must multiply the column; (e) with grouping the scale columns already cost one call, so this saves one call out
+of 4-6 per Jacobian and is only worth doing after grouping if that call shows up in a profile.
+
+**Analytic or automatic derivatives for the shared parameters.** `AutoDiff` by P. Nobel (BSD-3, pure Python on NumPy, forward mode, 0.3, last commit 2025-02-27,
+about 40 stars; [repository](https://github.com/PTNobel/AutoDiff)): it overrides NumPy functions and also offers `SparseAutoDiff` returning scipy sparse matrices.
+From its source (read through a fetch summary, not run here) derivatives exist for `exp`, `log`, `sqrt`, `power`, the arithmetic operations and the trigonometric/hyperbolic
+functions, and **not** for `wofz`, `erf`, `sum`, `concatenate` or `where`; no complex support. The QENS model needs `wofz`, so it cannot differentiate our Voigt line shape
+without extending it. Forward mode with dense seeds also does the same arithmetic as finite differences (one sweep per input), so it saves calls only through its sparse variant.
+Other routes: SymPy derivatives (we already differentiate dependent expressions in `compile_variance`); the closed form `d wofz(z)/dz = -2 z wofz(z) + 2i/sqrt(pi)` for the Voigt term;
+JAX, autograd and PyTorch are not installed in the project environments. Scipy's complex-step option (`jac='cs'`, with `lm` since scipy 1.16) is not usable as it stands: the model already
+feeds a complex argument to `wofz`, so a complex step on `width` would corrupt it (reasoned, not tried). Scipp has no differentiation functions at top level of the installed 26.9.0.
+
+**Interfaces: how a Jacobian reaches each optimiser** (from the code and scipy's documentation; none of the combinations below was tried except iminuit):
+
+| optimiser | way to supply the Jacobian |
+|---|---|
+| `scipy.optimize.least_squares` `lm` / `trf` / `dogbox` | `jac=callable` returning shape `(n_residuals, n_params)`; `lm` ignores bounds and sparse patterns |
+| `lmfit` `leastsq` (MINPACK) | `Dfun` (with `col_deriv`) in the minimise call |
+| `iminuit` (our `IminuitLeastSquares`) | `engine_kwargs={'jacobian': g}` with `g(p) -> (N, n)`; Test F found no gain (MIGRAD's iterations dominate), so it is not the engine to give an exact Jacobian to |
+
+Note on a claim in the discussion: the record here does not contain a proposal to pass scipy's Levenberg-Marquardt into iminuit; what exists is the table above.
+A Levenberg-Marquardt engine (scipy `lm`) fed a cheap Jacobian is the combination that has *not* been tested, and iminuit with an analytic gradient is the one that was (Test F).
+
 ## What is not established here
 
 - Thread scaling of the QENS model itself was not measured in this pass (Tests D and I were deferred). Test D measured 4.7-6.3x on 6-12
