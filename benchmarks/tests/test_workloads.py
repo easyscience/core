@@ -42,7 +42,7 @@ def test_registry_names():
     assert set(WORKLOADS) == {
         'synthetic-10', 'synthetic-100', 'synthetic-1000',
         'dependent-10x100', 'dependent-100x1000', 'multi-4', 'multi-64',
-        'quadratic', 'gaussian', 'qens-10', 'qens-40',
+        'quadratic', 'gaussian', 'qens-10', 'qens-40', 'qens-qtb-40',
     }
 
 
@@ -64,7 +64,7 @@ def _native_matches_legacy(w):
         np.testing.assert_allclose(w.native_fit_function(w.x, p), w.fit_function(w.x), rtol=1e-12)
 
 
-@pytest.mark.parametrize('name', ['synthetic-10', 'quadratic', 'gaussian', 'multi-4', 'qens-10'])
+@pytest.mark.parametrize('name', ['synthetic-10', 'quadratic', 'gaussian', 'multi-4', 'qens-10', 'qens-qtb-40'])
 def test_native_function_matches_legacy_model(name):
     """Native f(x, p), p in native_parameters order, equals the Parameter-reading model at the start values."""
     w = WORKLOADS[name]()
@@ -72,7 +72,7 @@ def test_native_function_matches_legacy_model(name):
     _native_matches_legacy(w)
 
 
-@pytest.mark.parametrize('name', ['synthetic-10', 'quadratic', 'gaussian', 'multi-4', 'qens-10'])
+@pytest.mark.parametrize('name', ['synthetic-10', 'quadratic', 'gaussian', 'multi-4', 'qens-10', 'qens-qtb-40'])
 def test_native_parameters_are_exactly_the_free_parameters(name):
     w = WORKLOADS[name]()
     objs = w.obj if w.multi else [w.obj]
@@ -91,3 +91,22 @@ def test_qens_widths_are_dependent_and_follow_D():
     before = model.gamma000.value
     model.D.value = model.D.value * 2
     assert model.gamma000.value != before
+
+
+def test_qtb_workload_has_the_stated_structure():
+    w = WORKLOADS['qens-qtb-40']()
+    assert len(w.x) == 40 and w.n_free == 45 and len(w.native_parameters) == 45
+    attached = {p.unique_name: p for m in w.obj for p in m.get_all_parameters() if not p.independent}
+    assert len(attached) == 20 + 2  # widths per (Q, T) and shifts per field; D_T and tau_T are reached through their dependency maps
+    middle = {s.unique_name for p in attached.values() for s in p._dependency_map.values() if not s.independent}
+    assert len(middle) == 4 + 4  # D_T and tau_T per temperature: the second level of the chain
+
+
+def test_qtb_dependents_follow_the_free_parameters_through_three_levels():
+    w = WORKLOADS['qens-qtb-40']()
+    slope = w.native_parameters[2]
+    attached = {p.unique_name: p for m in w.obj for p in m.get_all_parameters() if not p.independent}
+    before = {k: v.value for k, v in attached.items()}
+    slope.value = 1.2  # reaches D_T and tau_T (a diamond) and from them every width
+    changed = sum(before[k] != attached[k].value for k in before)
+    assert changed == 5 * 3  # the widths of 5 Q values at the 3 temperatures below the reference; the field shifts do not depend on it

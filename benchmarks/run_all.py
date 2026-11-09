@@ -65,6 +65,8 @@ def build_steps(base: str) -> list[dict]:
     for mode in ('fit', 'dream'):
         steps.append(dict(name=f'fg-{mode}', group='FG', cmd=['taskset', '-c', '0', *_pixi(
             FAST_ENV, 'python', '-m', 'benchmarks.harness.engines_fg', mode, '{out}/fg-' + mode + '.jsonl', '--repeats', '3')]))
+    steps.append(dict(name='g2-dream', group='G2', cmd=['taskset', '-c', '0', *_pixi(
+        FAST_ENV, 'python', '-m', 'benchmarks.harness.dream_g2', '{out}/g2-dream.jsonl', '--repeats', '3')]))
     steps.append(dict(name='h-sampling', group='H', cmd=['taskset', '-c', '0', *_pixi(
         SAMPLING_ENV, 'python', '-m', 'benchmarks.harness.sampling_h', '{out}/h-sampling.jsonl', '--seeds', '3')]))
     for module in ('threads_i', 'independent_fits_i', 'threaded_jacobian_i'):
@@ -145,7 +147,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--base', default='../easyscience-core-develop', help='develop worktree for the A/B comparisons')
-    parser.add_argument('--only', nargs='*', default=[], help='groups: A B X E C D FG H I')
+    parser.add_argument('--only', nargs='*', default=[], help='groups: A B X E C D FG G2 H I')
     parser.add_argument('--skip', nargs='*', default=[])
     parser.add_argument('--dry-run', action='store_true', help='print the commands; run nothing')
     args = parser.parse_args()

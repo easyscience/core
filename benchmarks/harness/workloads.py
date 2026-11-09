@@ -360,6 +360,74 @@ def qens(n_q: int, n_energy: int = 160, seed: int = 0) -> Workload:
     )
 
 
+def qens_qtb(n_q: int = 5, n_t: int = 4, n_b: int = 2, n_energy: int = 160, seed: int = 0) -> Workload:
+    """
+    Jump diffusion over a Q x temperature x field grid (one spectrum per grid point), the multi-variable case dynamics must support.
+
+    Shared free parameters: ``D0``, ``tau0`` (at the reference temperature), a temperature slope ``a``, the elastic fraction and a
+    field shift per tesla; free scale per spectrum. Dependents, three levels deep:
+    ``D_T = D0 * (1 + a * (T - Tref) / Tref)`` and ``tau_T = tau0 / (1 + a * (T - Tref) / Tref)`` per temperature (both depend on
+    ``a``: a diamond), the width ``hbar * D_T * Q**2 / (1 + D_T * Q**2 * tau_T)`` per (Q, T), and the line shift
+    ``shift * B`` per field.
+    """
+    rng = np.random.default_rng(seed)
+    energy = np.linspace(-0.4, 0.4, n_energy)
+    q_values = np.linspace(0.3, 2.0, n_q)
+    temperatures = np.linspace(150.0, 300.0, n_t)
+    fields = np.linspace(0.0, 2.0, n_b)
+    t_ref = 300.0
+    truth = dict(d0=0.046, tau0=22.0, a=0.8, frac=0.15, shift=0.05)
+    grid = [(q, t, b) for q in q_values for t in temperatures for b in fields]
+    scales = rng.uniform(0.8, 1.2, size=len(grid))
+
+    def width(d0, tau0, a, q, t):
+        factor = 1 + a * (t - t_ref) / t_ref
+        d, tau = d0 * factor, tau0 / factor
+        return _HBAR * d * q**2 / (1 + d * q**2 * tau)
+
+    D0 = Parameter(0.025, min=1e-4, max=1.0, fixed=False)
+    tau0 = Parameter(18.0, min=1e-2, max=1e3, fixed=False)
+    slope = Parameter(0.5, min=0.0, max=1.6, fixed=False)
+    frac = Parameter(0.3, min=0.0, max=1.0, fixed=False)
+    shift = Parameter(0.0, min=-1.0, max=1.0, fixed=False)
+    hbar, tref = Parameter(_HBAR), Parameter(t_ref)
+    d_of_t, tau_of_t, shift_of_b = {}, {}, {}
+    for t in temperatures:
+        t_parameter = Parameter(float(t))
+        d_of_t[t], tau_of_t[t] = Parameter(0.0), Parameter(0.0)
+        d_of_t[t].make_dependent_on('D0 * (1 + a * (T - Tref) / Tref)', {'D0': D0, 'a': slope, 'T': t_parameter, 'Tref': tref})
+        tau_of_t[t].make_dependent_on('tau0 / (1 + a * (T - Tref) / Tref)', {'tau0': tau0, 'a': slope, 'T': t_parameter, 'Tref': tref})
+    for b in fields:
+        shift_of_b[b] = Parameter(0.0)
+        shift_of_b[b].make_dependent_on('shift * B', {'shift': shift, 'B': Parameter(float(b))})
+    gamma_of_qt = {}
+    for q in q_values:
+        for t in temperatures:
+            gamma_of_qt[q, t] = Parameter(0.0)
+            gamma_of_qt[q, t].make_dependent_on(
+                'hbar * D * Q**2 / (1 + D * Q**2 * tau)', {'hbar': hbar, 'D': d_of_t[t], 'Q': Parameter(float(q)), 'tau': tau_of_t[t]})
+
+    models, xs, ys, ws, natives, scale_parameters = [], [], [], [], [], []
+    for i, (q, t, b) in enumerate(grid):
+        line = _qens_lineshape(energy - truth['shift'] * b, scales[i], truth['frac'], width(truth['d0'], truth['tau0'], truth['a'], q, t))
+        sigma = 0.02 * line + 0.05
+        ys.append(line + rng.normal(scale=sigma))
+        ws.append(1.0 / sigma)
+        xs.append(energy)
+        scale = Parameter(1.0, min=0.0, max=10.0, fixed=False)
+        scale_parameters.append(scale)
+        shared = {'D0': D0, 'tau0': tau0, 'a': slope, 'frac': frac, 'shift': shift,
+                  f's{i:03d}': scale, f'g{i:03d}': gamma_of_qt[q, t], f'o{i:03d}': shift_of_b[b]}
+        models.append(_model_with(shared, lambda m, xx, i=i: _qens_lineshape(
+            xx - m._named[f'o{i:03d}'].value, m._named[f's{i:03d}'].value, m.frac.value, m._named[f'g{i:03d}'].value)))
+        natives.append(lambda xx, p, i=i, q=float(q), t=float(t), b=float(b): _qens_lineshape(
+            xx - p[4] * b, p[5 + i], p[3], width(p[0], p[1], p[2], q, t)))
+    return Workload(
+        f'qens-qtb-{len(grid)}', models, models, xs, ys, ws, 5 + len(grid), multi=True,
+        native_fit_function=natives, native_parameters=[D0, tau0, slope, frac, shift] + scale_parameters,
+    )
+
+
 WORKLOADS: dict[str, Callable[[], Workload]] = {
     'synthetic-10': lambda: synthetic(10),
     'synthetic-100': lambda: synthetic(100),
@@ -372,4 +440,5 @@ WORKLOADS: dict[str, Callable[[], Workload]] = {
     'gaussian': gaussian,
     'qens-10': lambda: qens(10),
     'qens-40': lambda: qens(40),
+    'qens-qtb-40': qens_qtb,
 }
