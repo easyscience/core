@@ -77,3 +77,42 @@ def test_install_twice_is_harmless():
     install_fast_names()
     keep = [EasyBase() for _ in range(2)]  # alive, otherwise the number is reused (as in stock)
     assert [o.unique_name for o in keep] == ['EasyBase_0', 'EasyBase_1']
+
+
+def _same_names_as_stock(script):
+    global_object.registry.clear()
+    stock = script()
+    global_object.registry.clear()
+    install_fast_names()
+    assert script() == stock
+
+
+def test_names_equal_stock_when_a_prefix_has_only_non_numeric_names():
+    def script():
+        keep = [EasyBase(unique_name='EasyBase_x')]
+        keep.append(EasyBase())  # stock: EasyBase_1, a live 'prefix_' name makes the count start at 0
+        keep.append(EasyBase(unique_name='EasyBase_abc'))
+        keep.append(EasyBase())
+        return [o.unique_name for o in keep]
+
+    _same_names_as_stock(script)
+
+
+def test_names_equal_stock_after_rename_down_and_discard():
+    def script():
+        keep = [EasyBase() for _ in range(4)]
+        keep[3].unique_name = 'other'  # the highest number leaves: it is reused
+        names = [EasyBase().unique_name]
+        keep.append(EasyBase())
+        global_object.registry.discard(keep[-1].unique_name)  # unregistered while alive
+        names.append(EasyBase().unique_name)
+        return names
+
+    _same_names_as_stock(script)
+
+
+def test_install_twice_keeps_the_first_fast_registry():
+    install_fast_names()
+    first = global_object.registry
+    install_fast_names()
+    assert global_object.registry is first

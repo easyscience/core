@@ -45,8 +45,8 @@ class FastObjectRegistry(ObjectRegistry):
 
     def _record(self, name: str) -> None:
         prefix, _, tail = name.rpartition('_')
-        if prefix and tail.isdecimal():
-            heapq.heappush(self._heaps.setdefault(prefix, []), (-int(tail), name))
+        if prefix:  # a non-numeric tail counts as 0, like stock: any live ``prefix_...`` name makes the next one at least ``prefix_1``
+            heapq.heappush(self._heaps.setdefault(prefix, []), (-int(tail) if tail.isdecimal() else 0, name))
 
     def next_name(self, prefix: str) -> str:
         """``prefix_{max live number + 1}``, or ``prefix_0`` when no registered name has this prefix."""
