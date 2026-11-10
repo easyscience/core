@@ -432,3 +432,8 @@ WPs consume `ParameterArray`.
   in an earlier run today; criterion 2.0x not reliably met on this
   machine. qens-10 WP1 still carries the large head spread (also 0.2650
   s earlier), cause not investigated.
+
+## pixi run fix / check, combined speedup (2026-11-10, after the owner ran `pixi run fix` in the reference checkout)
+- Reference checkout: the 71 modified files were split into 4 commits (ruff format/lint on .py; prettier on result JSON, content verified identical by json.load comparison of all 25 files; prettier on docs/pixi.toml/dashboard; the ledger and plans). Prototype tests after the fix: `1395 passed, 1 skipped`.
+- `fast` (ce526da): `pixi run check` run by me, all 8 hooks Passed. Faults found first: py-lint (4 fixed by ruff), py-format (17 files), docstring-lint (pydoclint DOC1xx/2xx/5xx in 9 functions, fixed by writing numpydoc sections), nonpy-format (prettier-plugin-toml not found in the worktree; passed with node_modules from the reference checkout linked in temporarily, link removed). `pixi.lock` gets modified by running pixi in a worktree; reverted each time.
+- Combined, measured here (same conditions as the WP6 run, one run each, vs develop 5660552): native model + WP4/K + WP5 names: 5.154x / 8.450x / 6.596x (qens-10 / -40 / -qtb-40). Legacy model + WP1 + WP5: 3.224x ("indistinguishable", spread 0.2308 s) / 2.873x / 3.099x.
