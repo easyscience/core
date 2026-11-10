@@ -62,12 +62,22 @@ class ScipyLeastSquares(FastLMFit):
         Raises
         ------
         NotImplementedError
-            If a ``progress_callback`` is given (not supported by this engine).
+            If a ``progress_callback`` is given, or the minimizer method is not ``leastsq``/``least_squares`` (this engine
+            only does least squares; a gradient-free method would otherwise be ignored silently).
+        TypeError
+            If an unknown keyword argument is given (it would otherwise be swallowed).
         FitError
             If the model or the optimizer fails; parameter values are restored.
         """
         if progress_callback is not None:
             raise NotImplementedError('ScipyLeastSquares does not support progress callbacks. Use FastFitter.')
+        effective_method = method if method is not None else self._method
+        if effective_method not in (None, 'leastsq', 'least_squares'):
+            raise NotImplementedError(f'ScipyLeastSquares only does least squares, not {effective_method!r}. Use FastFitter.')
+        if kwargs:
+            raise TypeError(f'unexpected keyword argument(s): {sorted(kwargs)}')
+        if self.on_method is not None:
+            self.on_method(None)  # a failed fit must not leave the previous choice behind
         x, y = np.asarray(x), np.asarray(y)
         weights = np.ones_like(y, dtype=float) if weights is None else np.asarray(weights)
         self.validate_arrays(x, y, weights)
@@ -101,7 +111,7 @@ class ScipyLeastSquares(FastLMFit):
                 lm_options = {'jac': jacobian}
                 trf_jacobian = make_jacobian(residual, uses, sizes, bounds=(array.mins, array.maxs))
             method_used, result = 'lm', None
-            if len(y) >= start.size:
+            if len(y) >= start.size and options.get('loss', 'linear') == 'linear':  # lm supports only the linear loss
                 lm_residual = jacobian.residual if blocks is not None else residual  # its evaluations feed the Jacobian's cache
                 result = least_squares(lm_residual, start, method='lm', **options, **lm_options, **extra)
                 inside = np.all(result.x > array.mins) and np.all(result.x < array.maxs)
@@ -114,14 +124,18 @@ class ScipyLeastSquares(FastLMFit):
                 result = least_squares(
                     trf_residual, start, bounds=(array.mins, array.maxs), method='trf', **options, **trf_options, **extra
                 )
-            if self.on_method is not None:
-                self.on_method(method_used)
+            if not (np.isfinite(result.x).all() and np.isfinite(result.fun).all()):
+                raise ValueError('the fit ended at a non-finite point (the model returned NaN or inf)')
             array.set_values(result.x)
             errors = self._standard_errors(result, len(y))
             for i, (name, parameter) in enumerate(self._cached_pars.items()):
                 parameter.value = float(view[i])
                 parameter.error = None if errors is None else float(errors[i])
             y_calc = np.asarray(func(x, view))
+            if not np.isfinite(y_calc).all():
+                raise ValueError('the model returned NaN or inf at the solution')
+            if self.on_method is not None:
+                self.on_method(method_used)
         except Exception as e:
             self._restore_parameter_values()
             raise FitError(e) from e
@@ -140,14 +154,14 @@ class ScipyLeastSquares(FastLMFit):
 
     @staticmethod
     def _standard_errors(result, n_points: int) -> np.ndarray | None:
-        """``sqrt(diag(inv(J^T J) * chi2 / (N - n)))`` as lmfit does; ``None`` if it cannot be formed."""
+        """``sqrt(diag(inv(J^T J) * chi2 / max(1, N - n)))`` as lmfit does (``redchi = chisqr / max(1, nfree)``); ``None`` if it cannot be formed."""
         n = result.x.size
-        if n_points <= n:
+        if n_points < n:
             return None
         try:
             # least_squares returns the Jacobian Fortran-ordered; J.T @ J is ~100x slower on it (39 ms vs 0.3 ms at 2000x100)
             jacobian = np.ascontiguousarray(result.jac)
-            covariance = np.linalg.inv(jacobian.T @ jacobian) * (np.sum(result.fun**2) / (n_points - n))
+            covariance = np.linalg.inv(jacobian.T @ jacobian) * (np.sum(result.fun**2) / max(1, n_points - n))
         except np.linalg.LinAlgError:
             return None
         diagonal = np.diag(covariance)

@@ -16,6 +16,7 @@ from easyscience._fast.scipy_engine import ScipyFitter
 from easyscience._fast.scipy_engine import ScipyMultiFitter
 from easyscience.base_classes import ModelBase
 from easyscience.fitting.minimizers import FitError
+from easyscience.fitting.minimizers import Minimizers
 
 
 _RESOLUTION, _HBAR = 0.05, 0.6582
@@ -320,3 +321,73 @@ def test_max_evaluations_is_passed_on_and_reported_as_not_converged():
     fitter.max_evaluations = 1
     result = fitter.fit(x, y, weights=w)
     assert result.success is False
+
+
+def test_a_gradient_free_lmfit_method_is_refused_not_ignored():
+    x, y, w = data()
+    obj = Line()
+    fitter = ScipyFitter(obj, native, parameters=[obj.m, obj.c])
+    fitter.switch_minimizer(Minimizers.LMFit_powell)
+    with pytest.raises(NotImplementedError, match='powell'):
+        fitter.fit(x, y, weights=w)
+    assert (obj.m.value, obj.c.value) == (1.0, 0.5)
+
+
+def test_an_unknown_keyword_is_refused_not_swallowed():
+    x, y, w = data()
+    obj = Line()
+    with pytest.raises(TypeError, match='tolerence'):
+        ScipyFitter(obj, native, parameters=[obj.m, obj.c]).fit(x, y, weights=w, tolerence=1e-3)
+
+
+def test_as_many_points_as_parameters_still_gives_errors_like_lmfit():
+    x, y, w = data()
+    errors = []
+    for cls, make in ((FastFitter, FastFitter), (ScipyFitter, ScipyFitter)):
+        obj = Line()
+        make(obj, native, parameters=[obj.m, obj.c]).fit(x[:2], y[:2], weights=w[:2])
+        errors.append((obj.m.error, obj.c.error))
+    assert errors[1][0] is not None and errors[1][1] is not None  # lmfit reports (tiny) errors here
+
+
+def test_a_non_linear_loss_on_a_bounded_problem_goes_straight_to_trf():
+    x, y, w = data()
+    obj = Line()
+    fitter = ScipyFitter(obj, native, parameters=[obj.m, obj.c])
+    result = fitter.fit(x, y, weights=w, minimizer_kwargs={'loss': 'huber'})
+    assert result.success and fitter.method_used == 'trf'
+
+
+def test_a_model_returning_nan_raises_fit_error_and_restores_values():
+    x, y, w = data()
+    obj = Line()
+    calls = [0]
+
+    def nan_after_a_while(xx, p):
+        calls[0] += 1
+        return native(xx, p) * (np.nan if calls[0] > 4 else 1.0)
+
+    with pytest.raises(FitError):
+        ScipyFitter(obj, nan_after_a_while, parameters=[obj.m, obj.c]).fit(x, y, weights=w)
+    assert (obj.m.value, obj.c.value) == (1.0, 0.5)
+
+
+def test_method_used_is_cleared_when_a_fit_fails():
+    x, y, w = data()
+    obj = Line()
+    ok = {'on': True}
+
+    def sometimes(xx, p):
+        if not ok['on']:
+            raise RuntimeError('boom')
+        return native(xx, p)
+
+    fitter = ScipyFitter(obj, sometimes, parameters=[obj.m, obj.c])
+    fitter.fit(x, y, weights=w)
+    assert fitter.method_used == 'lm'
+    ok['on'] = False
+    with pytest.raises(FitError):
+        fitter.fit(x, y, weights=w)
+    assert fitter.method_used is None
+    ok['on'] = True
+    assert fitter.fit(x, y, weights=w).success  # a retry after a failure works
