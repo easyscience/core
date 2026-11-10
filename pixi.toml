@@ -61,16 +61,16 @@ pip = '*'
 easyscience = '*'
 
 [feature.fast-spike.dependencies]
-cython = "*"
-sympy = ">=1.14.0,<2"
-pybind11 = ">=3.1.0,<4"
-numba = ">=0.68.1,<0.69"
-iminuit = ">=2.30,<3"
+cython = '*'
+sympy = '>=1.14.0,<2'
+pybind11 = '>=3.1.0,<4'
+numba = '>=0.68.1,<0.69'
+iminuit = '>=2.30,<3'
 
 # Test H (sampling backends). Separate from fast-spike: pytensor (PyMC) needs numba <= 0.67, fast-spike pins numba >= 0.68.1.
 [feature.sampling-spike.dependencies]
-pymc = ">=5.16"
-dynesty = ">=2.1"
+pymc = '>=5.16'
+dynesty = '>=2.1'
 
 ##############
 # ENVIRONMENTS
