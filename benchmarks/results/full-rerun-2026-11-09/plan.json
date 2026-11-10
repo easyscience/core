@@ -1,1 +1,48 @@
-[{"name": "a-micro", "group": "A", "expected_rows": null}, {"name": "a-registry_scaling", "group": "A", "expected_rows": null}, {"name": "a-test_a", "group": "A", "expected_rows": null}, {"name": "a-races", "group": "A", "expected_rows": null}, {"name": "j-parameter-micro", "group": "J", "expected_rows": null}, {"name": "compare-B-qens-10-t1", "group": "B", "expected_rows": null}, {"name": "compare-B-qens-40-t1", "group": "B", "expected_rows": null}, {"name": "compare-B-qens-qtb-40-t1", "group": "B", "expected_rows": null}, {"name": "compare-X-qens-10-t1", "group": "X", "expected_rows": null}, {"name": "compare-X-qens-40-t1", "group": "X", "expected_rows": null}, {"name": "compare-X-qens-qtb-40-t1", "group": "X", "expected_rows": null}, {"name": "compare-B-scipy-qens-10-t1", "group": "B", "expected_rows": null}, {"name": "compare-B-scipy-qens-40-t1", "group": "B", "expected_rows": null}, {"name": "compare-B-scipy-qens-qtb-40-t1", "group": "B", "expected_rows": null}, {"name": "compare-X-scipy-qens-10-t1", "group": "X", "expected_rows": null}, {"name": "compare-X-scipy-qens-40-t1", "group": "X", "expected_rows": null}, {"name": "compare-X-scipy-qens-qtb-40-t1", "group": "X", "expected_rows": null}, {"name": "compare-J-qens-10-t1", "group": "J", "expected_rows": null}, {"name": "compare-J-qens-40-t1", "group": "J", "expected_rows": null}, {"name": "compare-J-qens-qtb-40-t1", "group": "J", "expected_rows": null}, {"name": "c-lmfit-overhead-qens-10", "group": "C", "expected_rows": null}, {"name": "c-lmfit-overhead-qens-40", "group": "C", "expected_rows": null}]
+[
+  { "name": "a-micro", "group": "A", "expected_rows": null },
+  { "name": "a-registry_scaling", "group": "A", "expected_rows": null },
+  { "name": "a-test_a", "group": "A", "expected_rows": null },
+  { "name": "a-races", "group": "A", "expected_rows": null },
+  { "name": "j-parameter-micro", "group": "J", "expected_rows": null },
+  { "name": "compare-B-qens-10-t1", "group": "B", "expected_rows": null },
+  { "name": "compare-B-qens-40-t1", "group": "B", "expected_rows": null },
+  { "name": "compare-B-qens-qtb-40-t1", "group": "B", "expected_rows": null },
+  { "name": "compare-X-qens-10-t1", "group": "X", "expected_rows": null },
+  { "name": "compare-X-qens-40-t1", "group": "X", "expected_rows": null },
+  { "name": "compare-X-qens-qtb-40-t1", "group": "X", "expected_rows": null },
+  {
+    "name": "compare-B-scipy-qens-10-t1",
+    "group": "B",
+    "expected_rows": null
+  },
+  {
+    "name": "compare-B-scipy-qens-40-t1",
+    "group": "B",
+    "expected_rows": null
+  },
+  {
+    "name": "compare-B-scipy-qens-qtb-40-t1",
+    "group": "B",
+    "expected_rows": null
+  },
+  {
+    "name": "compare-X-scipy-qens-10-t1",
+    "group": "X",
+    "expected_rows": null
+  },
+  {
+    "name": "compare-X-scipy-qens-40-t1",
+    "group": "X",
+    "expected_rows": null
+  },
+  {
+    "name": "compare-X-scipy-qens-qtb-40-t1",
+    "group": "X",
+    "expected_rows": null
+  },
+  { "name": "compare-J-qens-10-t1", "group": "J", "expected_rows": null },
+  { "name": "compare-J-qens-40-t1", "group": "J", "expected_rows": null },
+  { "name": "compare-J-qens-qtb-40-t1", "group": "J", "expected_rows": null },
+  { "name": "c-lmfit-overhead-qens-10", "group": "C", "expected_rows": null },
+  { "name": "c-lmfit-overhead-qens-40", "group": "C", "expected_rows": null }
+]
