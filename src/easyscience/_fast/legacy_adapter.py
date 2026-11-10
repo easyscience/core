@@ -75,7 +75,10 @@ def _plan(free_parameters: list, compile_values: Callable) -> tuple[str | None, 
             slots[dependent.unique_name] = len(slots)
             plan.append(entry)
             del pending[dependent.unique_name]
-    reason = _verify(plan, [float(p.value) for p in free_parameters], list(downstream.values()))
+    try:
+        reason = _verify(plan, [float(p.value) for p in free_parameters], list(downstream.values()))
+    except Exception as error:  # noqa: BLE001  # stock gives inf/nan where Python raises; any failure here means: use the stock engine
+        reason = f'compiled values fail at the current point ({error!r})'
     return (reason, []) if reason else (None, plan)
 
 
@@ -97,7 +100,7 @@ def _compile_dependent(dependent, slots: dict, in_loop: set, compile_values: Cal
             constants.append(float(source.value))
     try:
         function = compile_values(dependent._clean_dependency_string, loop_names + const_names)
-    except UnsafeExpression as error:
+    except Exception as error:  # noqa: BLE001  # UnsafeExpression, or a compiler failing: either way the stock engine decides
         return f'expression not compilable ({error})', None
     return None, (dependent._scalar, function, loop_slots, constants)
 
@@ -123,7 +126,7 @@ def _exact_variance_function(canonical, variable: tuple):
 
     key = (sympy.srepr(canonical), variable)
     if key not in _VARIANCE_FUNCTIONS:
-        symbols = [sympy.Symbol(f'x{i}') for i in range(len(variable))]
+        symbols = [sympy.Symbol(f'x{i}', real=True) for i in range(len(variable))]
         variances = [sympy.Symbol(f'v{i}') for i in range(len(variable))]
         total = sum(
             (sympy.diff(canonical, s) ** 2 * v for s, v, varies in zip(symbols, variances, variable) if varies), sympy.Integer(0)
@@ -147,7 +150,7 @@ def apply_exact_variances(free_parameters: list) -> None:
     try:
         import sympy  # only in the fast-spike environment
     except ImportError:
-        log.info('SymPy is not installed: dependents keep the stock (Scipp) variance.')
+        log.warning('SymPy is not installed: dependents keep the stock (Scipp) variance.')
         return
     dependents, queue = {}, [o for p in free_parameters for o in p._observers]
     while queue:
@@ -158,7 +161,7 @@ def apply_exact_variances(free_parameters: list) -> None:
     expressions: dict = {}  # unique_name -> (sympy expression, leaf parameters in order of first appearance) or None
 
     def express(parameter):
-        if parameter.independent:
+        if getattr(parameter, 'independent', True):  # a plain DescriptorNumber has no `independent`: it is a constant leaf
             return sympy.Symbol(parameter.unique_name), [parameter]
         if parameter.unique_name not in expressions:
             expressions[parameter.unique_name] = None
@@ -170,25 +173,30 @@ def apply_exact_variances(free_parameters: list) -> None:
                     try:
                         parsed = parse_to_sympy(parameter._clean_dependency_string, {n: e for n, (e, _) in parts.items()})
                         expressions[parameter.unique_name] = (parsed, leaves)
-                    except UnsafeExpression:
+                    except Exception:  # noqa: BLE001  # keep the stock variance (logged by the caller)
                         pass
         return expressions[parameter.unique_name]
 
     for dependent in dependents.values():
         entry = express(dependent)
         if entry is None:
-            log.info(f'{dependent.unique_name}: exact variance not available, keeping the stock variance.')
+            log.warning(f'{dependent.unique_name}: exact variance not available, keeping the stock variance.')
             continue
         expression, leaves = entry
         if all(leaf.variance is None for leaf in leaves):
             continue  # nothing to propagate; the stock result (None) is already right
-        symbols = [sympy.Symbol(leaf.unique_name) for leaf in leaves]
-        names = [sympy.Symbol(f'x{i}') for i in range(len(leaves))]
-        canonical = expression.xreplace(dict(zip(symbols, names)))
-        variable = tuple(bool(leaf.variance) for leaf in leaves)
-        function = _exact_variance_function(canonical, variable)
-        variances = [float(leaf.variance or 0.0) for leaf in leaves]
-        dependent._scalar.variance = float(function(*[float(leaf.value) for leaf in leaves], *variances))
+        try:
+            symbols = [sympy.Symbol(leaf.unique_name) for leaf in leaves]
+            names = [sympy.Symbol(f'x{i}', real=True) for i in range(len(leaves))]
+            canonical = expression.xreplace(dict(zip(symbols, names)))
+            variable = tuple(bool(leaf.variance) for leaf in leaves)
+            function = _exact_variance_function(canonical, variable)
+            variances = [float(leaf.variance or 0.0) for leaf in leaves]
+            exact = float(function(*[float(leaf.value) for leaf in leaves], *variances))
+        except Exception as error:  # noqa: BLE001  # the fit result is already written: never lose it to the variance refinement
+            log.warning(f'{dependent.unique_name}: exact variance failed ({error!r}), keeping the stock variance.')
+            continue
+        dependent._scalar.variance = exact
 
 
 class LegacyFastLMFit(LMFit):
@@ -206,7 +214,7 @@ class LegacyFastLMFit(LMFit):
         if self.on_decision is not None:
             self.on_decision(self.used_fast_path)
         if reason is not None:
-            global_object.log.getLogger('fitting.fast').info(
+            global_object.log.getLogger('fitting.fast').warning(
                 f'Fast write path not used, fallback to the stock engine: {reason}.'
             )
             return super()._generate_fit_function()
@@ -242,7 +250,8 @@ class LegacyFastLMFit(LMFit):
 
     def fit(self, *args, **kwargs):
         results = super().fit(*args, **kwargs)
-        apply_exact_variances(list({p.unique_name: p for p in self._object.get_free_parameters()}.values()))
+        if self.used_fast_path:  # a fallback must give the stock result, variances of dependents included
+            apply_exact_variances(list({p.unique_name: p for p in self._object.get_free_parameters()}.values()))
         return results
 
 

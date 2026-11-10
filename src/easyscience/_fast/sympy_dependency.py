@@ -7,8 +7,8 @@ Compile a dependency expression (``'2 * a + b'``) into a plain function of float
 Why a gate: ``sympy.parse_expr`` and ``eval`` execute the string, and SymPy documents ``parse_expr`` as unsafe for
 untrusted input, so handing it a raw expression would be *worse* than asteval's sandbox. ``gate`` parses with ``ast`` first and
 accepts only: numeric constants, ``pi`` and ``e``, names from the dependency map, ``+ - * / ** %``, unary ``+ -``, one-argument
-calls of a fixed function table, and calls of functions registered with ``register_function``. Everything else (attributes, subscripts, lambdas, comprehensions, f-strings, comparisons and
-conditionals, names starting with an underscore, unknown names, keyword or starred arguments) raises ``UnsafeExpression``,
+calls of a fixed function table, and calls of functions registered with ``register_function``. Everything else (attributes, subscripts, lambdas, comprehensions, f-strings, boolean operators outside a
+conditional test, names starting with an underscore, unknown names, keyword or starred arguments) raises ``UnsafeExpression``,
 and the caller falls back to asteval, which stays the reference semantics.
 
 Two compilers sit behind the gate so the benchmark can say whether SymPy buys anything for plain values:
@@ -17,19 +17,21 @@ tree). Both return a function of the floats in ``names`` order. They return valu
 dependent stay the job of ``Parameter`` arithmetic, so callers must restrict this to dimensionless inputs.
 
 Shortcuts (limits): at most 1000 characters and 200 nodes; constants up to 1e6; ``**`` needs a constant exponent
-of magnitude <= 64 or a name (so ``9**9**9`` and ``a**1000`` are refused rather than evaluated); no conditionals.
+of magnitude <= 64 or a name, and a subexpression of constants only may not exceed about 2**1000 (so ``9**9**9``, ``a**1000`` and
+``(9**64)**64**...`` are refused rather than evaluated); a conditional needs a test made of comparisons.
 """
 
 from __future__ import annotations
 
 import ast
 import keyword
+import math
 from collections.abc import Callable
 from collections.abc import Sequence
 
 import numpy as np
 
-MAX_LENGTH, MAX_NODES, MAX_CONSTANT, MAX_EXPONENT = 1000, 200, 1e6, 64
+MAX_LENGTH, MAX_NODES, MAX_CONSTANT, MAX_EXPONENT, MAX_BITS = 1000, 200, 1e6, 64, 1000
 
 _NUMPY_FUNCTIONS = {
     'sqrt': np.sqrt, 'exp': np.exp, 'log': np.log, 'log10': np.log10, 'sin': np.sin, 'cos': np.cos, 'tan': np.tan,
@@ -117,16 +119,68 @@ def gate(expression: str, names: Sequence[str]) -> ast.Expression:
         tree = ast.parse(expression.strip(), mode='eval')
     except SyntaxError as error:
         raise UnsafeExpression(f'not a valid expression: {error.msg}') from None
+    except (RecursionError, MemoryError):
+        raise UnsafeExpression('expression is nested too deeply') from None
     allowed_names = set(names)
-    tree = ast.fix_missing_locations(_StripValue(allowed_names).visit(tree))
-    call_functions = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
-    count = 0
-    for node in ast.walk(tree):
-        count += 1
-        if count > MAX_NODES:
+    try:
+        tree = ast.fix_missing_locations(_StripValue(allowed_names).visit(tree))
+        nodes = list(ast.walk(tree))  # parents before children
+        if len(nodes) > MAX_NODES:
             raise UnsafeExpression(f'expression has more than {MAX_NODES} nodes')
-        _check(node, allowed_names, id(node) in call_functions)
+        call_functions = {id(n.func) for n in nodes if isinstance(n, ast.Call)}
+        in_test: set[int] = set()
+        for node in nodes:
+            if isinstance(node, ast.IfExp):
+                if not _is_condition(node.test):
+                    raise UnsafeExpression('the test of a conditional must be a boolean made of comparisons')
+                in_test.update(id(n) for n in ast.walk(node.test))
+        bits: dict[int, float | None] = {}
+        for node in reversed(nodes):  # children before parents, without recursion
+            if (isinstance(node, ast.BoolOp) or (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not))) and id(node) not in in_test:
+                raise UnsafeExpression('boolean operators are only allowed between comparisons in a conditional test')
+            _check(node, allowed_names, id(node) in call_functions)
+            bits[id(node)] = _magnitude_bits(node, bits)
+    except (RecursionError, MemoryError):
+        raise UnsafeExpression('expression is nested too deeply') from None
     return tree
+
+
+def _is_condition(node: ast.AST) -> bool:
+    """True for a comparison, or ``and``/``or``/``not`` of conditions: stock treats a Parameter object as always true, a float is not."""
+    if isinstance(node, ast.Compare):
+        return True
+    if isinstance(node, ast.BoolOp):
+        return all(_is_condition(v) for v in node.values)
+    return isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not) and _is_condition(node.operand)
+
+
+def _magnitude_bits(node: ast.AST, bits: dict[int, float | None]) -> float | None:
+    """
+    Upper bound of ``log2|value|`` for a subtree of constants only (``None`` if it reads a name or calls a function).
+
+    Python integers have no limit, so ``((9**64)**64)**64`` would allocate gigabytes at call time even though every
+    constant and exponent is small.
+    """
+    if isinstance(node, ast.Constant):
+        return math.log2(abs(node.value)) if node.value else 0.0
+    if isinstance(node, ast.UnaryOp):
+        return bits.get(id(node.operand))
+    if not isinstance(node, ast.BinOp):
+        return None
+    left, right = bits.get(id(node.left)), bits.get(id(node.right))
+    if left is None or right is None:
+        return None
+    if isinstance(node.op, ast.Pow):
+        exponent = node.right
+        exponent = exponent.operand if isinstance(exponent, ast.UnaryOp) else exponent
+        result = max(left, 0.0) * abs(exponent.value)
+    elif isinstance(node.op, ast.Mult):
+        result = left + right
+    else:  # + - / %
+        result = max(left, right) + 1.0
+    if result > MAX_BITS:
+        raise UnsafeExpression(f'constant subexpression larger than 2**{MAX_BITS}')
+    return result
 
 
 def _check_identifier(name: object, taken: set[str]) -> None:
@@ -271,7 +325,7 @@ def compile_variance(expression: str, names: Sequence[str]) -> Callable[..., flo
     import sympy
 
     gate(expression, names)
-    symbols = [sympy.Symbol(name) for name in names]
+    symbols = [sympy.Symbol(name, real=True) for name in names]
     parsed = parse_to_sympy(expression, dict(zip(names, symbols)))
     # the gate refuses leading underscores, so no user name can clash with these
     variances = [sympy.Symbol(f'__var_{i}') for i in range(len(symbols))]
