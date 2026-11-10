@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """
-Grouped finite-difference Jacobian for multi-spectrum fits (Test K,
-``benchmarks/PLAN-test-k.md``).
+Grouped finite-difference Jacobian for multi-spectrum fits.
 
 Parameters that are read by different spectra can be perturbed in the
 same model call: each column is then filled only in the rows of the
@@ -238,7 +237,7 @@ def check_pattern(
 
     Notes
     -----
-    Shortcuts: a dependence that vanishes at both points is not seen; a
+    Limitations: a dependence that vanishes at both points is not seen; a
     cross-term below about 0.5 % of the change of its spectrum
     (``_CHECK_TOLERANCE``) or below ``rtol`` of the largest derivative
     is not seen.

@@ -395,3 +395,22 @@ def test_exact_variance_of_abs_is_the_variance_of_the_input():
     g = compile_variance('abs(a)', ('a',))
     assert g(-1.0, 0.1) == pytest.approx(0.1)
     assert g(2.0, 0.1) == pytest.approx(0.1)
+
+
+@needs_sympy
+def test_sympy_never_parses_text(monkeypatch):
+    """SymPy's parse_expr evaluates text; the gated tree must be translated node by node instead."""
+    import sympy
+    import sympy.parsing.sympy_parser as sympy_parser
+
+    from easyscience._fast.sympy_dependency import parse_to_sympy
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('parse_expr must not be used')
+
+    monkeypatch.setattr(sympy_parser, 'parse_expr', forbidden)
+    monkeypatch.setattr('sympy.parse_expr', forbidden, raising=False)
+    a, b = sympy.Symbol('a'), sympy.Symbol('b')
+    assert parse_to_sympy('2 * a + sqrt(b) ** 2 - abs(a) / 4 + pi', {'a': a, 'b': b}) is not None
+    assert parse_to_sympy('a % 3', {'a': a}) == sympy.Mod(a, 3)
+    assert parse_to_sympy('1 / 3', {}) == sympy.Rational(1, 3)

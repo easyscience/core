@@ -2,19 +2,18 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """
-Fast writes for *legacy* models, i.e. ``f(x)`` that read
+Faster fitting for existing models, i.e. models ``f(x)`` that read
 ``Parameter.value`` (the unchanged ``Fitter`` contract).
 
-Why the public setter is bypassed (decision recorded 2026-11-08):
-``Parameter.value = v`` type-checks, clamps and then calls
-``_notify_observers()``; measured at 1.3-1.7 us per write against
-0.23-0.28 us for ``_scalar.value = v`` (``RESULTS.md``,
-micro-benchmarks). It is safe to skip exactly when (a) nothing observes
-the parameter except dependents that are recomputed in the loop, and (b)
-the value is already clamped. ``_plan`` checks (a) at fit time and a
-vectorised ``ParameterArray.set_values`` guarantees (b). When (a) fails
-the stock engine runs unchanged and one line is logged. After
-convergence the stock write-back goes through the public setter.
+``Parameter.value = v`` type-checks, clamps and notifies all observers.
+Inside a fit this is skipped when it is provably safe: nothing observes
+the free parameters except dependent parameters that are recomputed
+directly from compiled expressions, and the values are already clamped
+to their bounds by ``ParameterArray.set_values``. Whether this holds is
+decided once per fit by ``_plan``. When it does not, the stock engine
+runs unchanged and one warning is logged. After convergence the stock
+write-back goes through the public setters, so values, errors and the
+bounds and variances of dependents end up as after a stock fit.
 """
 
 from __future__ import annotations
@@ -55,8 +54,8 @@ def _plan(free_parameters: list, compile_values: Callable) -> tuple[str | None, 
     vector that starts as the free values and grows by one entry per
     dependent. Only the value of a dependent is written inside the loop;
     its variance, bounds and unit are outputs that the residual never
-    reads, and the write-back after convergence runs the full cascade
-    (tests compare all of them with a stock fit).
+    reads, and the write-back after convergence runs the full cascade, so the result
+    matches a stock fit.
 
 
     Parameters
@@ -200,7 +199,7 @@ def apply_exact_variances(free_parameters: list) -> None:
     """
     log = global_object.log.getLogger('fitting.fast')
     try:
-        import sympy  # only in the fast-spike environment
+        import sympy  # optional dependency
     except ImportError:
         log.warning('SymPy is not installed: dependents keep the stock (Scipp) variance.')
         return

@@ -3,23 +3,19 @@
 
 """
 Native-model fitting that calls ``scipy.optimize.least_squares``
-directly instead of going through lmfit.
+directly instead of going through lmfit, which avoids lmfit's
+per-evaluation overhead.
 
-Motivation (``benchmarks/RESULTS.md``): at equal ``chi2`` the scipy call
-was 4x (100 parameters) to 8x (1000) faster than lmfit; lmfit's own
-per-evaluation machinery, not the model or the parameter writes,
-dominates a fit. Note that ``method='lm'`` is MINPACK (Fortran), not
-C++.
-
-What is reproduced from lmfit: the residual
-``(model - data) * weights``, the covariance ``inv(J^T J)`` scaled by
-the reduced chi-square (lmfit's ``scale_covar=True``),
-``stderr = sqrt(diag(cov))``, and the write-back of value and error to
-the ``Parameter`` objects. What is not: lmfit's bound transformation
-(bounds are handled by trying ``lm`` first and falling back to ``trf``,
-see ``ScipyLeastSquares``, so the path and the evaluation count differ),
-progress callbacks (refused), and errors for parameters sitting on a
-bound (computed from the Jacobian anyway; not validated against lmfit).
+Reproduced from lmfit: the residual ``(model - data) * weights``, the
+covariance ``inv(J^T J)`` scaled by the reduced chi-square, standard
+errors as the square root of its diagonal, and the write-back of values
+and errors to the ``Parameter`` objects. Different from lmfit: bounds
+are handled by trying ``lm`` first and falling back to ``trf`` (see
+``ScipyLeastSquares``) instead of by lmfit's bound transformation, so
+the path and the number of evaluations differ; progress callbacks are
+refused; errors of parameters sitting on a bound are computed from the
+Jacobian as for any other parameter and are not guaranteed to match
+lmfit.
 """
 
 from __future__ import annotations
@@ -45,14 +41,13 @@ class ScipyLeastSquares(FastLMFit):
     ``FastLMFit``'s ``ParameterArray``.
 
     Method choice: without finite bounds, ``lm`` (MINPACK, the fastest
-    measured). With finite bounds, ``lm`` is tried first on the clamped
+    option). With finite bounds, ``lm`` is tried first on the clamped
     objective and accepted only if the solution lies strictly inside the
     bounds (then it is also a stationary point of the bounded problem);
     otherwise, or with fewer points than parameters, ``trf`` with bounds
-    runs from the start values. Shortcut: for a problem with several
-    minima the ``lm`` path can end in a different one than lmfit's
-    bound-transformed path; the A/B equality gate is what checks this
-    per workload.
+    runs from the start values. For a problem with several minima the
+    ``lm`` path can end in a different one than lmfit's bound-transformed
+    path.
     """
 
     on_method = (
@@ -249,7 +244,7 @@ class ScipyLeastSquares(FastLMFit):
         if n_points < n:
             return None
         try:
-            # least_squares returns the Jacobian Fortran-ordered; J.T @ J is ~100x slower on it (39 ms vs 0.3 ms at 2000x100)
+            # least_squares returns the Jacobian Fortran-ordered; J.T @ J is far slower on that layout than on a contiguous copy
             jacobian = np.ascontiguousarray(result.jac)
             covariance = np.linalg.inv(jacobian.T @ jacobian) * (
                 np.sum(result.fun**2) / max(1, n_points - n)

@@ -431,12 +431,6 @@ def test_multi_fitter_with_a_dependent_shared_by_two_fit_objects_equals_stock():
     )
 
 
-def test_hostile_dependency_names_that_shadow_the_sympy_number_wrappers_are_refused():
-    for name in ('Integer', 'Float', 'Rational'):
-        with pytest.raises(UnsafeExpression):
-            gate(f'2 * {name}', (name,))
-
-
 def test_evaluate_after_a_bound_change_and_the_dependents_state_equal_stock():
     x, _, _ = data()
 

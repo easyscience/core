@@ -67,8 +67,7 @@ class FastFitter(_FastEngineMixin, Fitter):
             exactly the free parameters.
         """
         self._parameter_order = list(parameters)
-        # ``Fitter.fit`` swaps ``_fit_function`` for a wrapper and does not restore it when the fit raises;
-        # wrapping the wrapper on a retry would evaluate the model on the old x.
+        # Kept so that the wrapper built for each fit always wraps the native function, never an earlier wrapper.
         self._native_function = fit_function
         super().__init__(fit_object, fit_function)
 

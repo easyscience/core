@@ -1,10 +1,9 @@
 # SPDX-FileCopyrightText: 2026 EasyScience contributors <https://github.com/easyscience>
 # SPDX-License-Identifier: BSD-3-Clause
 
-# Copy of src/easyscience/variable/descriptor_array.py at commit 5660552 (develop) for the _fast A/B
-# programme (see benchmarks/SPEC.md). Differences: no arithmetic, slicing or trace (use .value /
-# .full_value for numerical work), the value setter writes in place, and construction does not scan
-# the global registry for a unique name.
+# Variant of ``variable/descriptor_array.py`` for the fast fitting path. Differences: no arithmetic, slicing or
+# trace (use ``.value`` / ``.full_value`` for numerical work), the value setter writes in place, and construction
+# does not scan the global registry for a unique name.
 
 from __future__ import annotations
 
