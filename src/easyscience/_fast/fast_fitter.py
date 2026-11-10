@@ -16,7 +16,10 @@ from easyscience.variable import Parameter
 
 
 class _FastEngineMixin:
-    """Selects ``FastLMFit`` and remembers the optional explicit parameter order."""
+    """
+    Selects ``FastLMFit`` and remembers the optional explicit parameter
+    order.
+    """
 
     _parameter_order: list[Parameter] | None = None
     _engine = FastLMFit
@@ -37,13 +40,15 @@ class _FastEngineMixin:
 
 class FastFitter(_FastEngineMixin, Fitter):
     """
-    ``Fitter`` for native models ``fit_function(x, p)``, where ``p`` is the vector of the free
-    parameters. Only lmfit is supported; any other minimizer raises ``NotImplementedError`` instead
-    of silently using a different calling convention.
+    ``Fitter`` for native models ``fit_function(x, p)``, where ``p`` is
+    the vector of the free parameters. Only lmfit is supported; any
+    other minimizer raises ``NotImplementedError`` instead of silently
+    using a different calling convention.
 
-    The layout of ``p`` is the order of ``fit_object.get_free_parameters()`` (name-sorted, not the
-    order of declaration) unless ``parameters`` is given; pass it to make the model independent of
-    that order.
+    The layout of ``p`` is the order of
+    ``fit_object.get_free_parameters()`` (name-sorted, not the order of
+    declaration) unless ``parameters`` is given; pass it to make the
+    model independent of that order.
     """
 
     def __init__(
@@ -55,9 +60,11 @@ class FastFitter(_FastEngineMixin, Fitter):
         fit_object : object
             Object holding the ``Parameter`` instances (``ModelBase``).
         fit_function : Callable
-            Native model ``f(x, p)`` returning the model values; must not keep or modify ``p``.
+            Native model ``f(x, p)`` returning the model values; must
+            not keep or modify ``p``.
         parameters : Sequence[Parameter] | None, default=None
-            The free parameters in the order ``p`` should have; must be exactly the free parameters.
+            The free parameters in the order ``p`` should have; must be
+            exactly the free parameters.
         """
         self._parameter_order = None if parameters is None else list(parameters)
         super().__init__(fit_object, fit_function)
@@ -65,7 +72,10 @@ class FastFitter(_FastEngineMixin, Fitter):
     def _fit_function_wrapper(
         self, real_x: np.ndarray | None = None, flatten: bool = True
     ) -> Callable:
-        """Inject the real x into a native ``f(x, p)`` and flatten the result."""
+        """
+        Inject the real x into a native ``f(x, p)`` and flatten the
+        result.
+        """
         func = self._fit_function
 
         def wrapped(x, p):
@@ -77,9 +87,10 @@ class FastFitter(_FastEngineMixin, Fitter):
 
 class FastMultiFitter(_FastEngineMixin, MultiFitter):
     """
-    ``MultiFitter`` for native models: one ``f_i(x, p)`` per dataset, all receiving the same
-    vector ``p`` of the free parameters of all fit objects (shared parameters appear once).
-    Dependent quantities are computed inside the model from ``p``.
+    ``MultiFitter`` for native models: one ``f_i(x, p)`` per dataset,
+    all receiving the same vector ``p`` of the free parameters of all
+    fit objects (shared parameters appear once). Dependent quantities
+    are computed inside the model from ``p``.
     """
 
     def __init__(
@@ -94,7 +105,10 @@ class FastMultiFitter(_FastEngineMixin, MultiFitter):
     def _fit_function_wrapper(
         self, real_x: list[np.ndarray] | None = None, flatten: bool = True
     ) -> Callable:
-        """Evaluate each native model on its real x and concatenate the flattened results."""
+        """
+        Evaluate each native model on its real x and concatenate the
+        flattened results.
+        """
         functions = self._fit_functions
 
         def wrapped(x, p):

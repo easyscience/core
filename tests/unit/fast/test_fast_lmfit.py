@@ -4,10 +4,10 @@ import pytest
 from easyscience import Fitter
 from easyscience import Parameter
 from easyscience import global_object
+from easyscience._fast.fast_fitter import FastFitter
 from easyscience.base_classes import ModelBase
 from easyscience.fitting.minimizers import FitError
 from easyscience.fitting.minimizers import Minimizers
-from easyscience._fast.fast_fitter import FastFitter
 
 
 @pytest.fixture(autouse=True)
@@ -129,7 +129,9 @@ def test_explicit_parameter_order_defines_p():
     # reversed relative to get_free_parameters() order (c, m)
     f = FastFitter(obj, lambda x, p: p[0] * x + p[1], parameters=[obj.m, obj.c])
     result = f.fit(x, y, weights=w)
-    assert obj.m.value == pytest.approx(3.0, abs=0.05) and obj.c.value == pytest.approx(-1.0, abs=0.05)
+    assert obj.m.value == pytest.approx(3.0, abs=0.05) and obj.c.value == pytest.approx(
+        -1.0, abs=0.05
+    )
     assert result.success
 
 
@@ -138,4 +140,6 @@ def test_explicit_parameter_order_must_match_free_parameters():
     with pytest.raises(FitError, match='free'):
         FastFitter(obj, native_for(obj), parameters=[obj.m]).fit(*data()[:2], weights=data()[2])
     with pytest.raises(FitError, match='free'):
-        FastFitter(obj, native_for(obj), parameters=[obj.m, obj.c, obj.k]).fit(*data()[:2], weights=data()[2])
+        FastFitter(obj, native_for(obj), parameters=[obj.m, obj.c, obj.k]).fit(
+            *data()[:2], weights=data()[2]
+        )

@@ -28,14 +28,14 @@ def _next_unique_name(prefix: str) -> str:
     """
     Cheap unique name that does not scan the registry.
 
-    ``GlobalObject.generate_unique_name`` is O(number of live objects); a name from a process-wide
-    counter, checked for a clash with one dictionary lookup, is O(1).
+    ``GlobalObject.generate_unique_name`` is O(number of live objects);
+    a name from a process-wide counter, checked for a clash with one
+    dictionary lookup, is O(1).
     """
     while True:
         name = f'{prefix}_{next(_COUNTER)}'
         if name not in global_object.registry:
             return name
-
 
 
 class FastDescriptorArray(DescriptorBase):
@@ -138,7 +138,9 @@ class FastDescriptorArray(DescriptorBase):
             # TODO: handle 1xn and nx1 arrays
 
         super().__init__(
-            unique_name=_next_unique_name(type(self).__name__) if unique_name is None else unique_name,
+            unique_name=_next_unique_name(type(self).__name__)
+            if unique_name is None
+            else unique_name,
             description=description,
             url=url,
             display_name=display_name,
@@ -162,7 +164,7 @@ class FastDescriptorArray(DescriptorBase):
 
         Returns
         -------
-        DescriptorArray
+        FastDescriptorArray
             DescriptorArray.
 
         Raises
@@ -539,7 +541,7 @@ class FastDescriptorArray(DescriptorBase):
 
         Returns
         -------
-        DescriptorArray | DescriptorNumber
+        FastDescriptorArray | DescriptorNumber
             Descriptor representing the summed data.
         """
         new_full_value = self.full_value.sum(dim=dim)

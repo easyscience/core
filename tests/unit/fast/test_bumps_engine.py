@@ -46,10 +46,11 @@ def native(x, p):
     return p[0] * x + p[1]
 
 
-
 # BUMPS `newton` stops about 0.1% above lmfit's chi2 even in the stock engine (measured: identical chi2 and evaluation count
 # stock vs fast on quadratic and gaussian), so it gets a looser gate against lmfit than `lm`
-@pytest.mark.parametrize('method, chi2_rtol', [(Minimizers.Bumps_lm, 1e-5), (Minimizers.Bumps_newton, 2e-3)])
+@pytest.mark.parametrize(
+    'method, chi2_rtol', [(Minimizers.Bumps_lm, 1e-5), (Minimizers.Bumps_newton, 2e-3)]
+)
 def test_fit_equals_the_fast_lmfit_fit(method, chi2_rtol):
     x, y, w = data()
     a, b = Line(), Line()
@@ -88,14 +89,20 @@ def test_explicit_lmfit_request_raises_instead_of_becoming_bumps():
         fitter.switch_minimizer(Minimizers.LMFit)
 
 
-@pytest.mark.parametrize('method', [Minimizers.Bumps_lm, Minimizers.Bumps_newton, Minimizers.Bumps])
+@pytest.mark.parametrize(
+    'method', [Minimizers.Bumps_lm, Minimizers.Bumps_newton, Minimizers.Bumps]
+)
 @pytest.mark.parametrize('name', ['quadratic', 'gaussian'])
 def test_fit_equals_the_stock_bumps_engine_in_chi2_and_evaluation_count(name, method):
     stock_workload, fast_workload = WORKLOADS[name](), WORKLOADS[name]()
     stock = Fitter(stock_workload.obj, stock_workload.fit_function)
     stock.switch_minimizer(method)
     expected = stock.fit(stock_workload.x, stock_workload.y, weights=stock_workload.weights)
-    fast = FastBumpsFitter(fast_workload.obj, fast_workload.native_fit_function, parameters=fast_workload.native_parameters)
+    fast = FastBumpsFitter(
+        fast_workload.obj,
+        fast_workload.native_fit_function,
+        parameters=fast_workload.native_parameters,
+    )
     fast.switch_minimizer(method)
     got = fast.fit(fast_workload.x, fast_workload.y, weights=fast_workload.weights)
     assert got.chi2 == pytest.approx(expected.chi2, rel=1e-12)
@@ -104,11 +111,24 @@ def test_fit_equals_the_stock_bumps_engine_in_chi2_and_evaluation_count(name, me
 
 def test_dream_problem_has_the_same_nllf_as_the_stock_sampler_at_random_points():
     stock_workload, fast_workload = WORKLOADS['gaussian'](), WORKLOADS['gaussian']()
-    stock = DreamSampler(stock_workload.obj, stock_workload.fit_function)  # stock path: reads and writes Parameter objects
-    fast = FastDreamSampler(fast_workload.obj, fast_workload.native_fit_function, parameters=fast_workload.native_parameters)
-    stock_problem, _, _ = build_curve_problem(stock, stock_workload.x, stock_workload.y, stock_workload.weights)
-    fast_problem, _, _ = build_curve_problem(fast, fast_workload.x, fast_workload.y, fast_workload.weights)
-    assert parameter_names(stock_problem) == parameter_names(fast_problem) or len(parameter_names(stock_problem)) == 3
+    stock = DreamSampler(
+        stock_workload.obj, stock_workload.fit_function
+    )  # stock path: reads and writes Parameter objects
+    fast = FastDreamSampler(
+        fast_workload.obj,
+        fast_workload.native_fit_function,
+        parameters=fast_workload.native_parameters,
+    )
+    stock_problem, _, _ = build_curve_problem(
+        stock, stock_workload.x, stock_workload.y, stock_workload.weights
+    )
+    fast_problem, _, _ = build_curve_problem(
+        fast, fast_workload.x, fast_workload.y, fast_workload.weights
+    )
+    assert (
+        parameter_names(stock_problem) == parameter_names(fast_problem)
+        or len(parameter_names(stock_problem)) == 3
+    )
     start = np.array([p.value for p in fast_workload.native_parameters])
     rng = np.random.default_rng(0)
     for _ in range(5):
@@ -127,4 +147,7 @@ def test_dream_run_returns_draws_near_the_truth():
     assert draws.shape[1] == 2
     assert np.mean(draws[:, 0]) == pytest.approx(3.0, abs=0.05)
     assert np.mean(draws[:, 1]) == pytest.approx(-1.0, abs=0.05)
-    assert (model.m.value, model.c.value) == (1.0, 0.5)  # sampling leaves the Parameters as they were
+    assert (model.m.value, model.c.value) == (
+        1.0,
+        0.5,
+    )  # sampling leaves the Parameters as they were

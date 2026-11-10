@@ -16,9 +16,12 @@ from easyscience.variable import Parameter
 
 class _NativeVector:
     """
-    Gives a BUMPS engine ``FastLMFit``'s fit function: the parameters travel as one vector in a private ``ParameterArray``
-    and no ``Parameter`` object is read or written during the loop (the stock engine sets every ``Parameter`` value on every
-    evaluation, which fires observers). Everything else, including result write-back, is the stock engine's.
+    Gives a BUMPS engine ``FastLMFit``'s fit function: the parameters
+    travel as one vector in a private ``ParameterArray`` and no
+    ``Parameter`` object is read or written during the loop (the stock
+    engine sets every ``Parameter`` value on every evaluation, which
+    fires observers). Everything else, including result write-back, is
+    the stock engine's.
     """
 
     _generate_fit_function = FastLMFit._generate_fit_function
@@ -29,27 +32,41 @@ class _NativeVector:
 
 
 class FastBumps(_NativeVector, Bumps):
-    """BUMPS minimizer (``lm``, ``newton``, ``amoeba``) for native models ``f(x, p)``."""
+    """
+    BUMPS minimizer (``lm``, ``newton``, ``amoeba``) for native models
+    ``f(x, p)``.
+    """
 
 
 class FastDreamSampler(_NativeVector, DreamSampler):
-    """BUMPS DREAM sampler for native models ``f(x, p)``; call ``run`` at the engine level."""
+    """
+    BUMPS DREAM sampler for native models ``f(x, p)``; call ``run`` at
+    the engine level.
+    """
 
 
 class FastBumpsFitter(FastFitter):
     """
-    ``FastFitter`` that uses BUMPS. Starts with ``Minimizers.Bumps_lm``; ``switch_minimizer`` may pick another BUMPS method.
-    A non-BUMPS minimizer raises ``NotImplementedError``.
+    ``FastFitter`` that uses BUMPS. Starts with ``Minimizers.Bumps_lm``;
+    ``switch_minimizer`` may pick another BUMPS method. A non-BUMPS
+    minimizer raises ``NotImplementedError``.
     """
 
     def switch_minimizer(self, minimizer_enum: Minimizers) -> None:
-        """Only BUMPS methods; an explicit request for anything else raises instead of being replaced."""
+        """
+        Only BUMPS methods; an explicit request for anything else raises
+        instead of being replaced.
+        """
         if minimizer_enum.package != 'bumps':
-            raise NotImplementedError(f'FastBumpsFitter supports BUMPS only, not {minimizer_enum.name}.')
+            raise NotImplementedError(
+                f'FastBumpsFitter supports BUMPS only, not {minimizer_enum.name}.'
+            )
         super().switch_minimizer(minimizer_enum)
 
     def _update_minimizer(self, minimizer_enum: Minimizers) -> None:
-        if minimizer_enum.package == 'lm':  # only the Fitter's own default arrives here as lmfit (switch_minimizer rejects it)
+        if (
+            minimizer_enum.package == 'lm'
+        ):  # only the Fitter's own default arrives here as lmfit (switch_minimizer rejects it)
             minimizer_enum = Minimizers.Bumps_lm
         self._minimizer = FastBumps(
             obj=self._fit_object,

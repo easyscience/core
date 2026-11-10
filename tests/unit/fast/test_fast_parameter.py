@@ -31,7 +31,10 @@ def _operands():
 
 
 OPS = {
-    'add': lambda a, b: a + b, 'sub': lambda a, b: a - b, 'mul': lambda a, b: a * b, 'div': lambda a, b: a / b,
+    'add': lambda a, b: a + b,
+    'sub': lambda a, b: a - b,
+    'mul': lambda a, b: a * b,
+    'div': lambda a, b: a / b,
     'pow': lambda a, b: a**b,
 }
 
@@ -39,7 +42,14 @@ OPS = {
 def _describe(result):
     if isinstance(result, Exception):
         return ('error', type(result).__name__, str(result))
-    parts = [type(result).__name__, result.value, result.variance, result.unit, result.unique_name, sorted(vars(result))]
+    parts = [
+        type(result).__name__,
+        result.value,
+        result.variance,
+        result.unit,
+        result.unique_name,
+        sorted(vars(result)),
+    ]
     if isinstance(result, Parameter):
         parts += [result.min, result.max, result.fixed, result.independent]
     return tuple(parts)
@@ -72,7 +82,9 @@ def test_every_operator_gives_the_stock_result_or_the_stock_error():
     fast = _run_corpus()
     assert fast.keys() == stock.keys() and len(stock) > 250
     assert [k for k in stock if fast[k] != stock[k]] == []
-    assert any(v[0] == 'error' for v in stock.values()) and any(v[0] != 'error' for v in stock.values())  # the corpus has both kinds
+    assert any(v[0] == 'error' for v in stock.values()) and any(
+        v[0] != 'error' for v in stock.values()
+    )  # the corpus has both kinds
 
 
 def test_a_result_whose_unit_carries_a_number_is_normalised_like_stock():
@@ -80,7 +92,12 @@ def test_a_result_whose_unit_carries_a_number_is_normalised_like_stock():
     stock = metre * milli
     install_fast_parameter()
     fast = metre * milli
-    assert (fast.unit, fast.value, fast.min, fast.max) == (stock.unit, stock.value, stock.min, stock.max)
+    assert (fast.unit, fast.value, fast.min, fast.max) == (
+        stock.unit,
+        stock.value,
+        stock.min,
+        stock.max,
+    )
     assert fast.unit == 'm^2'
 
 
@@ -88,7 +105,11 @@ def test_names_continue_the_stock_numbering_and_results_are_registered():
     a, b = Parameter(1.0, unit='m'), Parameter(2.0, unit='m')
     install_fast_parameter()
     c = a + b
-    assert c.unique_name == 'Parameter_2' and global_object.registry.map['Parameter_2'] is c if hasattr(global_object.registry, 'map') else True
+    assert (
+        c.unique_name == 'Parameter_2' and global_object.registry.map['Parameter_2'] is c
+        if hasattr(global_object.registry, 'map')
+        else True
+    )
     assert c._default_unique_name is True and c._observers == []
     assert global_object.generate_unique_name('Parameter') == 'Parameter_3'
 
@@ -121,7 +142,10 @@ def _operand_state_after_failed_addition():
 def test_stock_leaves_the_operand_in_the_wrong_unit_after_a_failed_operation():
     """B1 of the audit, injected failure (no natural failure was found): documents the stock behaviour this patch exists for."""
     unit, value, low, high, own = _operand_state_after_failed_addition()
-    assert (unit, value) == ('m', 3.0)  # converted to metres and never converted back: 3000 mm silently became 3 m
+    assert (unit, value) == (
+        'm',
+        3.0,
+    )  # converted to metres and never converted back: 3000 mm silently became 3 m
     assert own == 'm'
 
 
@@ -142,7 +166,11 @@ def test_reflected_operators_restore_too():
 
 
 def test_unit_text_is_the_stock_text_and_uninstall_restores_the_originals():
-    originals = (DescriptorNumber.__dict__['unit'], Parameter.from_scipp.__func__, Parameter.__dict__['__add__'])
+    originals = (
+        DescriptorNumber.__dict__['unit'],
+        Parameter.from_scipp.__func__,
+        Parameter.__dict__['__add__'],
+    )
     install_fast_parameter()
     install_fast_parameter()  # idempotent
     p = Parameter(1.0, unit='m/s')
@@ -150,5 +178,9 @@ def test_unit_text_is_the_stock_text_and_uninstall_restores_the_originals():
     with pytest.raises(AttributeError):
         p.unit = 'km'  # the read-only setter survives
     uninstall_fast_parameter()
-    assert (DescriptorNumber.__dict__['unit'], Parameter.from_scipp.__func__, Parameter.__dict__['__add__']) == originals
+    assert (
+        DescriptorNumber.__dict__['unit'],
+        Parameter.from_scipp.__func__,
+        Parameter.__dict__['__add__'],
+    ) == originals
     assert 'from_scipp' not in Parameter.__dict__

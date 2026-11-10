@@ -16,35 +16,44 @@ from easyscience.variable import Parameter
 
 class FastLMFit(LMFit):
     """
-    lmfit engine for *native* models ``f(x, p)`` that take the free parameters as one flat vector.
+    lmfit engine for *native* models ``f(x, p)`` that take the free
+    parameters as one flat vector.
 
-    Differs from ``LMFit`` only in the wrapped fit function: during the loop no ``Parameter`` is
-    read or written (so no observers fire); the vector goes into a private ``ParameterArray`` and
-    the model sees a view of it. ``Parameter`` values and errors are written back once, after
-    convergence, by the inherited ``_set_parameter_fit_result``. Because the ``Parameter`` objects
-    are untouched until then, a failed fit leaves them as they were.
+    Differs from ``LMFit`` only in the wrapped fit function: during the
+    loop no ``Parameter`` is read or written (so no observers fire); the
+    vector goes into a private ``ParameterArray`` and the model sees a
+    view of it. ``Parameter`` values and errors are written back once,
+    after convergence, by the inherited ``_set_parameter_fit_result``.
+    Because the ``Parameter`` objects are untouched until then, a failed
+    fit leaves them as they were.
 
-    The model must not keep or modify ``p``: it is a view of the array that is reused every call.
+    The model must not keep or modify ``p``: it is a view of the array
+    that is reused every call.
     """
 
-    def __init__(self, obj, fit_function, minimizer_enum=None, parameters: Sequence[Parameter] | None = None):
+    def __init__(
+        self, obj, fit_function, minimizer_enum=None, parameters: Sequence[Parameter] | None = None
+    ):
         """
         Parameters
         ----------
         parameters : Sequence[Parameter] | None, default=None
-            Order of ``p``; must be exactly the free parameters. ``get_free_parameters()`` order if ``None``.
+            Order of ``p``; must be exactly the free parameters.
+            ``get_free_parameters()`` order if ``None``.
         """
         super().__init__(obj=obj, fit_function=fit_function, minimizer_enum=minimizer_enum)
         self._parameter_order = None if parameters is None else list(parameters)
 
     def _generate_fit_function(self) -> Callable:
         """
-        Snapshot the free ``Parameter`` objects into a ``ParameterArray`` and wrap the native model.
+        Snapshot the free ``Parameter`` objects into a
+        ``ParameterArray`` and wrap the native model.
 
         Returns
         -------
         Callable
-            Function with the lmfit signature ``(x, p<name>=value, ...)`` returning the model values.
+            Function with the lmfit signature
+            ``(x, p<name>=value, ...)`` returning the model values.
         """
         func = self._original_fit_function
         self._cached_pars = {}
@@ -52,10 +61,12 @@ class FastLMFit(LMFit):
         free = list(self._object.get_free_parameters())
         if self._parameter_order is not None:
             # set comparison: a parameter shared by several fit objects is listed once per object
-            if {q.unique_name for q in self._parameter_order} != {q.unique_name for q in free} or len(
-                self._parameter_order
-            ) != len({q.unique_name for q in self._parameter_order}):
-                raise ValueError('`parameters` must be exactly the free parameters of the fit object.')
+            if {q.unique_name for q in self._parameter_order} != {
+                q.unique_name for q in free
+            } or len(self._parameter_order) != len({q.unique_name for q in self._parameter_order}):
+                raise ValueError(
+                    '`parameters` must be exactly the free parameters of the fit object.'
+                )
             free = self._parameter_order
         for parameter in free:
             key = parameter.unique_name

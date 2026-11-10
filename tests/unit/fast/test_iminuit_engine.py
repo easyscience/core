@@ -94,7 +94,9 @@ def test_progress_callback_is_refused():
     x, y, w = data()
     model = Line()
     with pytest.raises(NotImplementedError):
-        IminuitFitter(model, native, parameters=[model.m, model.c]).fit(x, y, weights=w, progress_callback=lambda _: None)
+        IminuitFitter(model, native, parameters=[model.m, model.c]).fit(
+            x, y, weights=w, progress_callback=lambda _: None
+        )
 
 
 def test_model_exception_restores_values_and_raises_fiterror():
@@ -124,7 +126,9 @@ def test_errors_are_none_when_hesse_fails():
     model = Line()
     # the model ignores its parameters: the cost is flat and Minuit flags HESSE as failed (a merely degenerate model, e.g.
     # m + c, is NOT flagged by Minuit, so it is not covered here)
-    result = IminuitFitter(model, lambda x, p: np.zeros_like(x), parameters=[model.m, model.c]).fit(x, y, weights=w)
+    result = IminuitFitter(
+        model, lambda x, p: np.zeros_like(x), parameters=[model.m, model.c]
+    ).fit(x, y, weights=w)
     assert not result.success
     assert model.m.error is None and model.c.error is None
 
@@ -138,14 +142,18 @@ def test_a_jacobian_of_the_wrong_shape_is_refused_even_when_it_is_square():
         return np.ones((2, n))
 
     with pytest.raises(FitError, match='shape'):
-        IminuitFitter(model, native, parameters=[model.m, model.c]).fit(x, y, weights=w, engine_kwargs={'jacobian': transposed})
+        IminuitFitter(model, native, parameters=[model.m, model.c]).fit(
+            x, y, weights=w, engine_kwargs={'jacobian': transposed}
+        )
 
 
 def test_unknown_engine_kwargs_are_refused():
     x, y, w = data()
     model = Line()
     with pytest.raises(ValueError, match='jacobain'):
-        IminuitFitter(model, native, parameters=[model.m, model.c]).fit(x, y, weights=w, engine_kwargs={'jacobain': line_jacobian})
+        IminuitFitter(model, native, parameters=[model.m, model.c]).fit(
+            x, y, weights=w, engine_kwargs={'jacobain': line_jacobian}
+        )
 
 
 def test_a_parameter_pinned_at_a_bound_gets_no_error_and_the_other_keeps_its_error(caplog):

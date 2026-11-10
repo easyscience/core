@@ -120,7 +120,9 @@ def test_unit_with_prefix_number_still_constructs():
 
 # --- serialisation, names, free mask, shape ---------------------------------------------------
 def test_to_dict_keeps_bounds_and_round_trips():
-    a = ParameterArray([1.0, 2.0], min=[0.0, 1.0], max=[5.0, 6.0], free=[True, False], names=['a', 'b'])
+    a = ParameterArray(
+        [1.0, 2.0], min=[0.0, 1.0], max=[5.0, 6.0], free=[True, False], names=['a', 'b']
+    )
     d = a.to_dict()
     assert {'min', 'max', 'free', 'names'} <= set(d)
     b = ParameterArray.from_dict(a.to_dict(skip=['unique_name']))  # as __copy__ does
@@ -187,7 +189,10 @@ def test_to_dict_does_not_alias_internal_arrays():
     a = make(2)
     d = a.to_dict()
     for key in ('min', 'max', 'free', 'value'):
-        assert not np.shares_memory(d[key], getattr(a, {'min': 'mins', 'max': 'maxs', 'free': 'free', 'value': 'values'}[key]))
+        assert not np.shares_memory(
+            d[key],
+            getattr(a, {'min': 'mins', 'max': 'maxs', 'free': 'free', 'value': 'values'}[key]),
+        )
 
 
 def test_set_values_leaves_fixed_elements_untouched():
@@ -253,7 +258,8 @@ def test_isclose_and_allclose_work_on_values():
     other = sc.array(dims=a.full_value.dims, values=[1.0, 2.5, 3.0], unit='m')
     tolerance = sc.scalar(0.1, unit='m')
     np.testing.assert_array_equal(
-        sc.isclose(a.full_value, other, rtol=sc.scalar(0.0), atol=tolerance).values, [True, False, True]
+        sc.isclose(a.full_value, other, rtol=sc.scalar(0.0), atol=tolerance).values,
+        [True, False, True],
     )
 
 

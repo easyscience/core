@@ -17,7 +17,9 @@ def _clean():
 
 
 class Line(ModelBase):
-    def __init__(self, with_dependent=False, expression='2 * m', unit='', c_unit='', m0=1.0, chain=False):
+    def __init__(
+        self, with_dependent=False, expression='2 * m', unit='', c_unit='', m0=1.0, chain=False
+    ):
         super().__init__()
         self._m = Parameter(m0, min=-10, max=10, fixed=False, unit=unit)
         self._c = Parameter(0.5, min=-10, max=10, fixed=False, unit=c_unit)
@@ -71,7 +73,9 @@ def test_dependent_falls_back_equals_stock_and_logs_reason(caplog):
     logger.addHandler(caplog.handler)
     logger.setLevel(logging.INFO)
     try:
-        stock, fast, fitter, a, b = stock_and_fast(with_dependent=True, expression='m + sum([1, 2])')
+        stock, fast, fitter, a, b = stock_and_fast(
+            with_dependent=True, expression='m + sum([1, 2])'
+        )
     finally:
         logger.removeHandler(caplog.handler)
         logger.setLevel(logging.NOTSET)
@@ -89,7 +93,9 @@ def test_no_observer_notifications_during_the_loop():
         original = p._notify_observers
         p._notify_observers = lambda original=original: (calls.append(1), original())
     LegacyFastFitter(model, model).fit(x, y, weights=w)
-    assert len(calls) <= 4  # final write-back only: value and error of 2 parameters, not one per iteration
+    assert (
+        len(calls) <= 4
+    )  # final write-back only: value and error of 2 parameters, not one per iteration
 
 
 def test_model_exception_restores_values_and_raises_fiterror():
@@ -124,7 +130,9 @@ def _equal_to_stock(**kwargs):
     for stock_p, fast_p in ((a._d, b._d), (a._e, b._e)):
         if stock_p is not None:
             assert fast_p.value == pytest.approx(stock_p.value, rel=1e-10)
-            if fast_p is not b._e:  # `e = 3*d + m` uses m twice: its variance is the exact one, see the diamond test below
+            if (
+                fast_p is not b._e
+            ):  # `e = 3*d + m` uses m twice: its variance is the exact one, see the diamond test below
                 assert fast_p.variance == pytest.approx(stock_p.variance, rel=1e-6)
             assert str(fast_p.unit) == str(stock_p.unit)
             assert (fast_p.min, fast_p.max) == pytest.approx((stock_p.min, stock_p.max))
@@ -136,7 +144,9 @@ def test_chained_dependent_is_compiled_and_equals_stock():
 
 
 def test_conditional_dependent_is_compiled_and_follows_the_branch_across_zero():
-    _equal_to_stock(expression='m if m.value > 0 else -m', m0=-1.0)  # the fit moves m from -1 to +3, through the branch point
+    _equal_to_stock(
+        expression='m if m.value > 0 else -m', m0=-1.0
+    )  # the fit moves m from -1 to +3, through the branch point
 
 
 def test_dependents_with_one_shared_unit_are_compiled():
@@ -145,7 +155,9 @@ def test_dependents_with_one_shared_unit_are_compiled():
 
 
 def test_inputs_with_different_units_fall_back():
-    _, _, fitter, _, _ = stock_and_fast(with_dependent=True, unit='m', c_unit='cm', expression='m + c')
+    _, _, fitter, _, _ = stock_and_fast(
+        with_dependent=True, unit='m', c_unit='cm', expression='m + c'
+    )
     assert fitter.used_fast_path is False
 
 
@@ -164,7 +176,10 @@ def _update_calls(fitter_class, **kwargs):
 @pytest.mark.parametrize('kwargs', [{}, {'chain': True}])
 def test_cascade_is_not_run_per_evaluation_for_compiled_dependents(kwargs):
     stock, fast = _update_calls(Fitter, **kwargs), _update_calls(LegacyFastFitter, **kwargs)
-    assert fast * 3 < stock, (stock, fast)  # only the write-back after convergence, not one per evaluation
+    assert fast * 3 < stock, (
+        stock,
+        fast,
+    )  # only the write-back after convergence, not one per evaluation
 
 
 # --- legacy model driven by scipy.optimize.least_squares (scipy engine + compiled dependents) ---
@@ -179,7 +194,9 @@ def _stock_and_legacy_scipy(**kwargs):
     return stock, fitter.fit(x, y, weights=w), fitter, a, b
 
 
-@pytest.mark.parametrize('kwargs', [{}, {'with_dependent': True}, {'with_dependent': True, 'chain': True}])
+@pytest.mark.parametrize(
+    'kwargs', [{}, {'with_dependent': True}, {'with_dependent': True, 'chain': True}]
+)
 def test_legacy_scipy_equals_stock_within_the_scipy_gate(kwargs):
     stock, fast, fitter, a, b = _stock_and_legacy_scipy(**kwargs)
     assert fitter.used_fast_path is True and fitter.method_used == 'lm'
@@ -188,11 +205,15 @@ def test_legacy_scipy_equals_stock_within_the_scipy_gate(kwargs):
     assert b.c.value == pytest.approx(a.c.value, rel=1e-4, abs=1e-6)
     assert b.m.error == pytest.approx(a.m.error, rel=1e-3)
     if b._e is not None:
-        assert b._e.value == pytest.approx(3 * b._d.value + b.m.value, rel=1e-12)  # cascade ran after the fit
+        assert b._e.value == pytest.approx(
+            3 * b._d.value + b.m.value, rel=1e-12
+        )  # cascade ran after the fit
 
 
 def test_legacy_scipy_falls_back_to_stock_for_uncompilable_dependent():
-    stock, fast, fitter, a, b = _stock_and_legacy_scipy(with_dependent=True, expression='m + sum([1, 2])')
+    stock, fast, fitter, a, b = _stock_and_legacy_scipy(
+        with_dependent=True, expression='m + sum([1, 2])'
+    )
     assert fitter.used_fast_path is False
     assert fast.n_evaluations == stock.n_evaluations
     assert fast.chi2 == pytest.approx(stock.chi2, rel=1e-10)
@@ -209,7 +230,9 @@ def test_diamond_dependent_gets_the_exact_variance_not_the_stock_one():
     assert a._e.variance == pytest.approx(37 * a.m.variance, rel=1e-6)
     assert b.m.variance == pytest.approx(a.m.variance, rel=1e-6)
     assert b._e.variance == pytest.approx(49 * b.m.variance, rel=1e-6)
-    assert b._d.variance == pytest.approx(4 * b.m.variance, rel=1e-6)  # one appearance: exact equals stock
+    assert b._d.variance == pytest.approx(
+        4 * b.m.variance, rel=1e-6
+    )  # one appearance: exact equals stock
 
 
 def test_dependents_keep_the_stock_variance_when_the_exact_one_cannot_be_written(caplog):
@@ -217,7 +240,9 @@ def test_dependents_keep_the_stock_variance_when_the_exact_one_cannot_be_written
     logger.addHandler(caplog.handler)
     logger.setLevel(logging.INFO)
     try:
-        stock, fast, fitter, a, b = stock_and_fast(with_dependent=True, expression='m if m.value > 0 else -m', m0=-1.0)
+        stock, fast, fitter, a, b = stock_and_fast(
+            with_dependent=True, expression='m if m.value > 0 else -m', m0=-1.0
+        )
     finally:
         logger.removeHandler(caplog.handler)
     assert b._d.variance == pytest.approx(a._d.variance, rel=1e-6)

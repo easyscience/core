@@ -25,7 +25,12 @@ def test_per_spectrum_background_adds_one_group_not_one_per_spectrum():
     # but all the backgrounds can: groups = shared + (per-spectrum parameters of one spectrum)
     groups = column_groups(_uses(4, 3, extra_per_spectrum=1))
     assert len(groups) == 5
-    assert sorted(groups[-2].tolist()) == [3, 4, 5, 6] and sorted(groups[-1].tolist()) == [7, 8, 9, 10]
+    assert sorted(groups[-2].tolist()) == [3, 4, 5, 6] and sorted(groups[-1].tolist()) == [
+        7,
+        8,
+        9,
+        10,
+    ]
 
 
 def test_every_column_in_exactly_one_group_and_groups_are_disjoint():
@@ -37,7 +42,9 @@ def test_every_column_in_exactly_one_group_and_groups_are_disjoint():
         flat = np.concatenate(groups)
         assert sorted(flat.tolist()) == list(range(9))
         for group in groups:
-            assert uses[:, group].sum(axis=1).max() <= 1  # no spectrum read by two columns of one group
+            assert (
+                uses[:, group].sum(axis=1).max() <= 1
+            )  # no spectrum read by two columns of one group
 
 
 def test_all_false_column_raises():
@@ -58,7 +65,9 @@ XS = [np.linspace(0.1, 1.0, n) for n in SIZES]
 
 def _residual(p):
     """Spectrum i = p[3+i] * (p[0] x^2 + exp(-p[1] x)) + p[2]."""
-    return np.concatenate([p[3 + i] * (p[0] * x**2 + np.exp(-p[1] * x)) + p[2] for i, x in enumerate(XS)])
+    return np.concatenate([
+        p[3 + i] * (p[0] * x**2 + np.exp(-p[1] * x)) + p[2] for i, x in enumerate(XS)
+    ])
 
 
 def _counting(function):
@@ -76,7 +85,9 @@ def test_grouped_equals_full_finite_difference():
     rng = np.random.default_rng(1)
     for _ in range(5):
         p = rng.uniform(0.5, 2.0, 7)
-        np.testing.assert_allclose(jac(p), approx_derivative(_residual, p, method='2-point'), rtol=1e-6, atol=1e-9)
+        np.testing.assert_allclose(
+            jac(p), approx_derivative(_residual, p, method='2-point'), rtol=1e-6, atol=1e-9
+        )
 
 
 def test_calls_per_jacobian_are_groups_plus_one():
@@ -91,7 +102,9 @@ def test_calls_per_jacobian_are_groups_plus_one():
     jac(p)  # ... is reused: only the groups are called
     assert residual.calls == len(column_groups(uses))
     residual.calls = 0
-    jac.residual(np.full(7, 1.4))  # a new point: one call, then the Jacobian there costs only the groups
+    jac.residual(
+        np.full(7, 1.4)
+    )  # a new point: one call, then the Jacobian there costs only the groups
     jac(np.full(7, 1.4))
     assert residual.calls == 1 + len(column_groups(uses))
 
@@ -99,25 +112,43 @@ def test_calls_per_jacobian_are_groups_plus_one():
 def test_shared_background_is_one_more_group_and_still_equal():
     uses = _uses(4, 3, shared_extra=1)  # columns: 4 shared, 4 scales
     n = uses.shape[1]
+
     def residual(p):
-        return np.concatenate([p[4 + i] * (p[0] * x**2 + np.exp(-p[1] * x)) + p[2] + p[3] * x for i, x in enumerate(XS)])
+        return np.concatenate([
+            p[4 + i] * (p[0] * x**2 + np.exp(-p[1] * x)) + p[2] + p[3] * x
+            for i, x in enumerate(XS)
+        ])
+
     assert len(column_groups(uses)) == 5
     p = np.linspace(0.6, 1.9, n)
-    np.testing.assert_allclose(make_jacobian(residual, uses, SIZES)(p), approx_derivative(residual, p, method='2-point'), rtol=1e-6, atol=1e-9)
+    np.testing.assert_allclose(
+        make_jacobian(residual, uses, SIZES)(p),
+        approx_derivative(residual, p, method='2-point'),
+        rtol=1e-6,
+        atol=1e-9,
+    )
 
 
 def test_single_spectrum_and_fully_shared_equal_plain_difference():
     def residual(p):
         return p[0] * XS[0] + p[1] * XS[0] ** 2
+
     p = np.array([1.2, 0.7])
     jac = make_jacobian(residual, np.ones((1, 2), bool), [len(XS[0])])
-    np.testing.assert_allclose(jac(p), approx_derivative(residual, p, method='2-point'), rtol=1e-6, atol=1e-9)
+    np.testing.assert_allclose(
+        jac(p), approx_derivative(residual, p, method='2-point'), rtol=1e-6, atol=1e-9
+    )
 
 
 def test_zero_parameter_value_uses_unit_step():
     uses = _uses(4, 3)
     p = np.array([0.0, 1.0, 0.5, 1.0, 1.1, 0.9, 1.2])
-    np.testing.assert_allclose(make_jacobian(_residual, uses, SIZES)(p), approx_derivative(_residual, p, method='2-point'), rtol=1e-6, atol=1e-9)
+    np.testing.assert_allclose(
+        make_jacobian(_residual, uses, SIZES)(p),
+        approx_derivative(_residual, p, method='2-point'),
+        rtol=1e-6,
+        atol=1e-9,
+    )
 
 
 # --- the declared pattern is checked against a dense difference ---
@@ -146,8 +177,10 @@ def test_check_pattern_catches_permuted_columns():
 
 def test_check_pattern_does_not_raise_on_a_correct_pattern_with_strong_curvature():
     """Finite-difference error of a correct Jacobian may exceed the prediction tolerance; only a dense miss is an error."""
+
     def residual(p):
         return np.concatenate([np.exp(30.0 * p[0] * x) * p[1 + i] for i, x in enumerate(XS)])
+
     uses = np.hstack([np.ones((4, 1), bool), np.eye(4, dtype=bool)])
     check_pattern(residual, np.array([1.0, 1.0, 1.1, 0.9, 1.2]), uses, SIZES)
 
@@ -173,9 +206,17 @@ def test_cached_residual_is_a_copy_so_in_place_changes_by_the_caller_do_not_leak
 
 def test_check_pattern_sees_a_dependence_that_vanishes_at_the_start_point():
     """Spectrum 1 reads p[0] only through p[0] * p[3]; p[3] is 0 at the start, so the start point alone shows no dependence."""
+
     def residual(p):
-        return np.concatenate([p[1] * np.ones(3) + p[0] * p[3] * np.array([0.0, 1.0, 2.0]), p[2] * np.ones(3) + p[0] * p[3] * np.array([1.0, 2.0, 3.0])])
-    uses = np.array([[True, True, False, True], [False, False, True, True]])  # spectrum 1 does not declare p[0]
+        return np.concatenate([
+            p[1] * np.ones(3) + p[0] * p[3] * np.array([0.0, 1.0, 2.0]),
+            p[2] * np.ones(3) + p[0] * p[3] * np.array([1.0, 2.0, 3.0]),
+        ])
+
+    uses = np.array([
+        [True, True, False, True],
+        [False, False, True, True],
+    ])  # spectrum 1 does not declare p[0]
     start = np.array([1.0, 1.0, 1.0, 0.0])
     with pytest.raises(ValueError, match='declared pattern'):
         check_pattern(residual, start, uses, [3, 3], bounds=(np.full(4, -5.0), np.full(4, 5.0)))
