@@ -451,3 +451,46 @@ def test_evaluate_after_a_bound_change_and_the_dependents_state_equal_stock():
     fast_y, fast_state = run(LegacyFastFitter)
     np.testing.assert_allclose(fast_y, stock_y, rtol=1e-12)
     assert fast_state == pytest.approx(stock_state, rel=1e-12)
+
+
+def test_exact_variance_skips_sympy_when_no_ancestor_repeats(monkeypatch, caplog):
+    """A tree-shaped dependent keeps the stock variance and does not need SymPy."""
+    import sys
+
+    from easyscience import Parameter
+    from easyscience._fast.legacy_adapter import apply_exact_variances
+
+    a, b = Parameter(2.0, variance=0.25), Parameter(3.0, variance=0.5)
+    c = Parameter(1.0)
+    c.make_dependent_on(dependency_expression='2 * a + 3 * b', dependency_map={'a': a, 'b': b})
+    stock = c.variance
+    monkeypatch.setitem(sys.modules, 'sympy', None)  # an import now raises ImportError
+    apply_exact_variances([a, b])
+    assert c.variance == stock
+    assert 'SymPy is not installed' not in caplog.text
+
+
+def test_exact_variance_still_needs_sympy_for_a_diamond(monkeypatch, caplog):
+    import logging
+    import sys
+
+    from easyscience import Parameter
+    from easyscience import global_object
+    from easyscience._fast.legacy_adapter import apply_exact_variances
+
+    m = Parameter(1.0, variance=1.0)
+    d = Parameter(0.0)
+    d.make_dependent_on(dependency_expression='2 * m', dependency_map={'m': m})
+    e = Parameter(0.0)
+    e.make_dependent_on(dependency_expression='3 * d + m', dependency_map={'d': d, 'm': m})
+    monkeypatch.setitem(sys.modules, 'sympy', None)
+    messages = []
+    log = global_object.log.getLogger('fitting.fast')
+    handler = logging.Handler()
+    handler.emit = lambda record: messages.append(record.getMessage())
+    log.addHandler(handler)
+    try:
+        apply_exact_variances([m])
+    finally:
+        log.removeHandler(handler)
+    assert any('SymPy is not installed' in text for text in messages)

@@ -18,6 +18,8 @@ bounds and variances of dependents end up as after a stock fit.
 
 from __future__ import annotations
 
+import ast
+from collections import Counter
 from collections.abc import Callable
 
 import numpy as np
@@ -33,7 +35,38 @@ from easyscience.fitting.minimizers import Minimizers
 from easyscience.fitting.minimizers.factory import factory
 from easyscience.fitting.minimizers.minimizer_lmfit import LMFit
 from easyscience.fitting.multi_fitter import MultiFitter
+from easyscience.variable import DescriptorNumber
 from easyscience.variable import Parameter
+
+
+def _downstream(free_parameters: list) -> tuple[dict, list]:
+    """
+    Every dependent reachable from ``free_parameters``, also through
+    other dependents.
+
+    Parameters
+    ----------
+    free_parameters : list
+        The free parameters.
+
+    Returns
+    -------
+    tuple[dict, list]
+        The dependents by unique name, and the observers that are not
+        dependent ``Parameter`` objects (they are not followed further).
+    """
+    found, offenders = {}, []
+    queue = [o for p in free_parameters for o in p._observers]
+    while queue:
+        observer = queue.pop()
+        if observer.unique_name in found:
+            continue
+        if not isinstance(observer, Parameter) or observer.independent:
+            offenders.append(observer)
+            continue
+        found[observer.unique_name] = observer
+        queue.extend(observer._observers)
+    return found, offenders
 
 
 def _plan(free_parameters: list, compile_values: Callable) -> tuple[str | None, list]:
@@ -73,15 +106,9 @@ def _plan(free_parameters: list, compile_values: Callable) -> tuple[str | None, 
     index = {p.unique_name: i for i, p in enumerate(free_parameters)}
     if any(not p.independent for p in free_parameters):
         return 'a free parameter is itself a dependent parameter', []
-    downstream, queue = {}, [o for p in free_parameters for o in p._observers]
-    while queue:  # every dependent reachable from a free parameter
-        observer = queue.pop()
-        if observer.unique_name in downstream:
-            continue
-        if not isinstance(observer, Parameter) or observer.independent:
-            return f'{observer.unique_name}: observer is not a dependent Parameter', []
-        downstream[observer.unique_name] = observer
-        queue.extend(observer._observers)
+    downstream, offenders = _downstream(free_parameters)
+    if offenders:
+        return f'{offenders[0].unique_name}: observer is not a dependent Parameter', []
     plan, slots, pending = [], dict(index), dict(downstream)
     while pending:  # topological order: take dependents whose in-loop inputs are all placed
         ready = [
@@ -176,6 +203,68 @@ def _exact_variance_function(canonical, variable: tuple):
     return _VARIANCE_FUNCTIONS[key]
 
 
+def _ancestor_uses(parameter: DescriptorNumber, memo: dict) -> dict | None:
+    """
+    How many times each independent ancestor enters ``parameter``,
+    counted over all paths.
+
+    Parameters
+    ----------
+    parameter : DescriptorNumber
+        A ``Parameter`` or a constant ``DescriptorNumber``.
+    memo : dict
+        Results by unique name, filled in.
+
+    Returns
+    -------
+    dict | None
+        Unique name of an ancestor to its number of uses, or ``None`` if
+        an expression cannot be parsed.
+    """
+    if getattr(parameter, 'independent', True):
+        return {parameter.unique_name: 1}
+    name = parameter.unique_name
+    if name not in memo:
+        memo[name] = None
+        try:
+            tree = ast.parse(parameter._clean_dependency_string, mode='eval')
+        except SyntaxError:
+            return None
+        written = Counter(n.id for n in ast.walk(tree) if isinstance(n, ast.Name))
+        total: Counter = Counter()
+        for key, source in parameter._dependency_map.items():
+            inner = _ancestor_uses(source, memo)
+            if inner is None:
+                return None
+            for ancestor, count in inner.items():
+                total[ancestor] += written[key] * count
+        memo[name] = dict(total)
+    return memo[name]
+
+
+def _repeated_ancestor(parameter: Parameter, memo: dict) -> bool | None:
+    """
+    Whether an independent ancestor enters ``parameter`` more than once
+    (a diamond or a repeated name), which is when Scipp's independence
+    assumption gives a wrong variance.
+
+    Parameters
+    ----------
+    parameter : Parameter
+        A dependent ``Parameter``.
+    memo : dict
+        Shared cache, see ``_ancestor_uses``.
+
+    Returns
+    -------
+    bool | None
+        ``None`` if this cannot be decided (treated as "yes" by callers
+        that compare with ``is not False``).
+    """
+    uses = _ancestor_uses(parameter, memo)
+    return None if uses is None else any(count > 1 for count in uses.values())
+
+
 def apply_exact_variances(free_parameters: list) -> None:
     """
     Overwrite the variance of every dependent downstream of
@@ -198,21 +287,18 @@ def apply_exact_variances(free_parameters: list) -> None:
     it depends on whether a fit or a manual set came last.
     """
     log = global_object.log.getLogger('fitting.fast')
+    dependents, _ = _downstream(free_parameters)
+    memo: dict = {}
+    dependents = {
+        name: d for name, d in dependents.items() if _repeated_ancestor(d, memo) is not False
+    }
+    if not dependents:
+        return  # stock Scipp is already exact for these, and SymPy (slow to load) is not needed
     try:
         import sympy  # optional dependency
     except ImportError:
         log.warning('SymPy is not installed: dependents keep the stock (Scipp) variance.')
         return
-    dependents, queue = {}, [o for p in free_parameters for o in p._observers]
-    while queue:
-        observer = queue.pop()
-        if (
-            isinstance(observer, Parameter)
-            and not observer.independent
-            and observer.unique_name not in dependents
-        ):
-            dependents[observer.unique_name] = observer
-            queue.extend(observer._observers)
     expressions: dict = {}  # unique_name -> (sympy expression, leaf parameters in order of first appearance) or None
 
     def express(parameter):

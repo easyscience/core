@@ -137,70 +137,20 @@ class ScipyLeastSquares(FastLMFit):
             func = self._original_fit_function
             array, view = self._array, self._array.values
             start = view.copy()
-            bounded = np.isfinite(array.mins).any() or np.isfinite(array.maxs).any()
-            options = dict(minimizer_kwargs or {})
-            if tolerance is not None:
-                if options.get('ftol', tolerance) != tolerance:
-                    raise ValueError(
-                        f"tolerance={tolerance} and minimizer_kwargs['ftol']={options['ftol']} disagree; give one."
-                    )
-                options['ftol'] = tolerance
-            if max_evaluations is not None:
-                options['max_nfev'] = max_evaluations
+            options = self._solver_options(tolerance, max_evaluations, minimizer_kwargs)
 
             def residual(p: np.ndarray) -> np.ndarray:
                 array.set_values(p)
                 return (func(x, view) - y) * weights
 
             extra = dict(engine_kwargs or {})
-            blocks = extra.pop(
-                'jacobian_blocks', None
-            )  # (uses, sizes): see grouped_jacobian.make_jacobian; used on the lm branch only
-            lm_options = {}
-            if blocks is not None:
-                uses, sizes = np.asarray(blocks[0], dtype=bool), list(blocks[1])
-                if uses.shape[1] != start.size:
-                    raise ValueError(
-                        f'jacobian_blocks: {uses.shape[1]} columns but {start.size} free parameters.'
-                    )
-                if sum(sizes) != len(y):
-                    raise ValueError(
-                        f'jacobian_blocks: sizes add up to {sum(sizes)} rows but there are {len(y)} points.'
-                    )
-                check_pattern(
-                    residual, start, uses, sizes, bounds=(array.mins, array.maxs)
-                )  # a wrong pattern would give a wrong fit that reports success
-                jacobian = make_jacobian(residual, uses, sizes)
-                lm_options = {'jac': jacobian}
-                trf_jacobian = make_jacobian(
-                    residual, uses, sizes, bounds=(array.mins, array.maxs)
-                )
-            method_used, result = 'lm', None
-            if (
-                len(y) >= start.size and options.get('loss', 'linear') == 'linear'
-            ):  # lm supports only the linear loss
-                lm_residual = (
-                    jacobian.residual if blocks is not None else residual
-                )  # its evaluations feed the Jacobian's cache
-                result = least_squares(
-                    lm_residual, start, method='lm', **options, **lm_options, **extra
-                )
-                inside = np.all(result.x > array.mins) and np.all(result.x < array.maxs)
-                if bounded and not inside:
-                    result = None
-            if result is None:
-                method_used = 'trf'
-                trf_options = {} if blocks is None else {'jac': trf_jacobian}
-                trf_residual = residual if blocks is None else trf_jacobian.residual
-                result = least_squares(
-                    trf_residual,
-                    start,
-                    bounds=(array.mins, array.maxs),
-                    method='trf',
-                    **options,
-                    **trf_options,
-                    **extra,
-                )
+            blocks = extra.pop('jacobian_blocks', None)
+            jacobians = (
+                None
+                if blocks is None
+                else self._grouped_jacobians(blocks, residual, start, len(y))
+            )
+            method_used, result = self._solve(residual, start, len(y), options, extra, jacobians)
             if not (np.isfinite(result.x).all() and np.isfinite(result.fun).all()):
                 raise ValueError(
                     'the fit ended at a non-finite point (the model returned NaN or inf)'
@@ -232,6 +182,149 @@ class ScipyLeastSquares(FastLMFit):
         results.minimizer_engine = self.__class__
         results.engine_result = result
         return results
+
+    @staticmethod
+    def _solver_options(
+        tolerance: float | None, max_evaluations: int | None, minimizer_kwargs: dict | None
+    ) -> dict:
+        """
+        Options for ``scipy.optimize.least_squares`` from the named
+        arguments and ``minimizer_kwargs``.
+
+        Parameters
+        ----------
+        tolerance : float | None
+            Mapped to ``ftol``.
+        max_evaluations : int | None
+            Mapped to ``max_nfev``.
+        minimizer_kwargs : dict | None
+            Extra options, copied.
+
+        Returns
+        -------
+        dict
+            The options.
+
+        Raises
+        ------
+        ValueError
+            If ``tolerance`` and ``minimizer_kwargs['ftol']`` disagree.
+        """
+        options = dict(minimizer_kwargs or {})
+        if tolerance is not None:
+            if options.get('ftol', tolerance) != tolerance:
+                raise ValueError(
+                    f"tolerance={tolerance} and minimizer_kwargs['ftol']={options['ftol']} disagree; give one."
+                )
+            options['ftol'] = tolerance
+        if max_evaluations is not None:
+            options['max_nfev'] = max_evaluations
+        return options
+
+    def _grouped_jacobians(
+        self, blocks: tuple, residual: Callable, start: np.ndarray, n_points: int
+    ) -> tuple:
+        """
+        Validate ``jacobian_blocks`` and build the grouped Jacobians for
+        the ``lm`` and the bounded ``trf`` runs.
+
+        Parameters
+        ----------
+        blocks : tuple
+            ``(uses, sizes)``, see ``grouped_jacobian.make_jacobian``.
+        residual : Callable
+            The residual function of the fit.
+        start : np.ndarray
+            Start values of the free parameters.
+        n_points : int
+            Number of data points.
+
+        Returns
+        -------
+        tuple
+            ``(lm_jacobian, trf_jacobian)``.
+
+        Raises
+        ------
+        ValueError
+            If the blocks do not match the parameters or the data, or the
+            declared pattern misses a dependence (from ``check_pattern``).
+        """
+        array = self._array
+        uses, sizes = np.asarray(blocks[0], dtype=bool), list(blocks[1])
+        if uses.shape[1] != start.size:
+            raise ValueError(
+                f'jacobian_blocks: {uses.shape[1]} columns but {start.size} free parameters.'
+            )
+        if sum(sizes) != n_points:
+            raise ValueError(
+                f'jacobian_blocks: sizes add up to {sum(sizes)} rows but there are {n_points} points.'
+            )
+        # a wrong pattern would give a wrong fit that reports success
+        check_pattern(residual, start, uses, sizes, bounds=(array.mins, array.maxs))
+        return (
+            make_jacobian(residual, uses, sizes),
+            make_jacobian(residual, uses, sizes, bounds=(array.mins, array.maxs)),
+        )
+
+    def _solve(
+        self,
+        residual: Callable,
+        start: np.ndarray,
+        n_points: int,
+        options: dict,
+        extra: dict,
+        jacobians: tuple | None,
+    ) -> tuple:
+        """
+        Run ``lm`` where it applies, else ``trf`` with the bounds.
+
+        Parameters
+        ----------
+        residual : Callable
+            The residual function of the fit.
+        start : np.ndarray
+            Start values of the free parameters.
+        n_points : int
+            Number of data points.
+        options : dict
+            Options for ``least_squares``.
+        extra : dict
+            Further keyword arguments for ``least_squares``.
+        jacobians : tuple | None
+            ``(lm_jacobian, trf_jacobian)`` or ``None`` for finite differences.
+
+        Returns
+        -------
+        tuple
+            ``(method_used, result)``.
+        """
+        array = self._array
+        bounded = np.isfinite(array.mins).any() or np.isfinite(array.maxs).any()
+        # lm needs at least as many points as parameters and supports only the linear loss
+        if n_points >= start.size and options.get('loss', 'linear') == 'linear':
+            lm_options = {} if jacobians is None else {'jac': jacobians[0]}
+            lm_residual = (
+                residual if jacobians is None else jacobians[0].residual
+            )  # feeds the Jacobian's cache
+            result = least_squares(
+                lm_residual, start, method='lm', **options, **lm_options, **extra
+            )
+            inside = np.all(result.x > array.mins) and np.all(result.x < array.maxs)
+            if not bounded or inside:
+                return 'lm', result
+        trf_options = {} if jacobians is None else {'jac': jacobians[1]}
+        trf_residual = residual if jacobians is None else jacobians[1].residual
+        result = least_squares(
+            trf_residual,
+            start,
+            bounds=(array.mins, array.maxs),
+            method='trf',
+            **options,
+            **trf_options,
+            **extra,
+        )
+        return 'trf', result
 
     @staticmethod
     def _standard_errors(result, n_points: int) -> np.ndarray | None:
