@@ -1,0 +1,49 @@
+power before: AC=1 governor=performance profile=performance
+head=ec45712 base=5660552
+=== qens-10 AA
+qens-10: base 0.1765s (spread 0.0180) | head 0.1805s (spread 0.0240) | speedup 0.978x | indistinguishable
+exit=0
+=== qens-10 WP1
+qens-10: base 0.1777s (spread 0.0132) | head 0.0607s (spread 0.2131) | speedup 2.930x | indistinguishable
+exit=0
+=== qens-10 WP2
+qens-10: base 0.1858s (spread 0.0567) | head 0.0489s (spread 0.0074) | speedup 3.802x | head faster
+exit=0
+=== qens-10 WP2+5
+qens-10: base 0.1801s (spread 0.0141) | head 0.0445s (spread 0.0087) | speedup 4.046x | head faster
+exit=0
+=== qens-10 WP4
+qens-10: base 0.1829s (spread 0.0376) | head 0.0399s (spread 0.0120) | speedup 4.587x | head faster
+exit=0
+=== qens-40 AA
+qens-40: base 1.4418s (spread 0.0748) | head 1.4560s (spread 0.1202) | speedup 0.990x | indistinguishable
+exit=0
+=== qens-40 WP1
+qens-40: base 1.4298s (spread 0.0866) | head 0.5526s (spread 0.2448) | speedup 2.587x | head faster
+exit=0
+=== qens-40 WP2
+qens-40: base 1.3979s (spread 0.0742) | head 0.4562s (spread 0.0351) | speedup 3.064x | head faster
+exit=0
+=== qens-40 WP2+5
+qens-40: base 1.4595s (spread 0.1236) | head 0.4097s (spread 0.0164) | speedup 3.562x | head faster
+exit=0
+=== qens-40 WP4
+qens-40: base 1.5287s (spread 0.1241) | head 0.2452s (spread 0.0315) | speedup 6.233x | head faster
+exit=0
+=== qens-qtb-40 AA
+qens-qtb-40: base 4.9034s (spread 0.1509) | head 4.9356s (spread 0.1803) | speedup 0.993x | indistinguishable
+exit=0
+=== qens-qtb-40 WP1
+qens-qtb-40: base 4.9878s (spread 0.3021) | head 1.6766s (spread 0.4618) | speedup 2.975x | head faster
+exit=0
+=== qens-qtb-40 WP2
+qens-qtb-40: base 4.5488s (spread 0.4781) | head 1.2683s (spread 0.0232) | speedup 3.587x | head faster
+exit=0
+=== qens-qtb-40 WP2+5
+qens-qtb-40: base 4.4966s (spread 0.5823) | head 1.2061s (spread 0.0160) | speedup 3.728x | head faster
+exit=0
+=== qens-qtb-40 WP4
+qens-qtb-40: base 4.4798s (spread 0.0845) | head 0.7309s (spread 0.0298) | speedup 6.129x | head faster
+exit=0
+power after: AC=1 governor=performance
+ALLDONE
