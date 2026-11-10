@@ -33,6 +33,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+fast = [
+  'sympy',  # exact first-order variance of dependent parameters in easyscience._fast (optional: without it the stock variance is kept)
+]
 dev = [
   'pooch',  # Data downloader
   'matplotlib',  # Plotting library

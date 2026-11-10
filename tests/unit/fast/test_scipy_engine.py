@@ -391,3 +391,54 @@ def test_method_used_is_cleared_when_a_fit_fails():
     assert fitter.method_used is None
     ok['on'] = True
     assert fitter.fit(x, y, weights=w).success  # a retry after a failure works
+
+
+def test_tolerance_and_a_different_ftol_in_minimizer_kwargs_is_refused():
+    x, y, w = data()
+    obj = Line()
+    fitter = ScipyFitter(obj, native, parameters=[obj.m, obj.c])
+    fitter.tolerance = 1e-6
+    with pytest.raises(FitError, match='ftol'):
+        fitter.fit(x, y, weights=w, minimizer_kwargs={'ftol': 1e-3})
+    assert (obj.m.value, obj.c.value) == (1.0, 0.5)
+
+
+def test_jac_in_engine_kwargs_together_with_jacobian_blocks_is_refused():
+    w = qens(4)
+    sizes = [len(y) for y in w.y]
+    fitter = ScipyMultiFitter(w.obj, w.native_fit_function, parameters=w.native_parameters)
+    with pytest.raises(FitError, match='jac'):
+        fitter.fit(
+            x=w.x, y=w.y, weights=w.weights, engine_kwargs={'jac': lambda p: None, 'jacobian_blocks': (_qens_uses(4), sizes)}
+        )
+
+
+def test_a_start_value_exactly_on_a_bound_fits_like_fast_lmfit():
+    x, y, w = data()
+    a, b = Line(), Line()
+    a.m.value = a.m.max  # 10.0, the bound
+    b.m.value = b.m.max
+    ref = FastFitter(a, native, parameters=[a.m, a.c]).fit(x, y, weights=w)
+    got = ScipyFitter(b, native, parameters=[b.m, b.c]).fit(x, y, weights=w)
+    assert got.success and ref.success
+    # lmfit stops early when it starts on the bound (chi2 38.63 measured here); scipy must not do worse and must find the truth
+    assert got.chi2 <= ref.chi2 * (1 + 1e-5)
+    assert b.m.value == pytest.approx(3.0, abs=0.05)
+
+
+def test_a_model_returning_the_wrong_length_raises_fit_error_and_restores_values():
+    x, y, w = data()
+    obj = Line()
+    with pytest.raises(FitError):
+        ScipyFitter(obj, lambda xx, p: native(xx, p)[:-1], parameters=[obj.m, obj.c]).fit(x, y, weights=w)
+    assert (obj.m.value, obj.c.value) == (1.0, 0.5)
+
+
+def test_jacobian_blocks_with_max_evaluations_stops_early_without_error():
+    w = qens(6)
+    fitter = ScipyMultiFitter(w.obj, w.native_fit_function, parameters=w.native_parameters)
+    fitter.max_evaluations = 2
+    results = fitter.fit(
+        x=w.x, y=w.y, weights=w.weights, engine_kwargs={'jacobian_blocks': (_qens_uses(6), [len(y) for y in w.y])}
+    )
+    assert results[0].success is False

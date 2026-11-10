@@ -89,6 +89,8 @@ class ScipyLeastSquares(FastLMFit):
             bounded = np.isfinite(array.mins).any() or np.isfinite(array.maxs).any()
             options = dict(minimizer_kwargs or {})
             if tolerance is not None:
+                if options.get('ftol', tolerance) != tolerance:
+                    raise ValueError(f"tolerance={tolerance} and minimizer_kwargs['ftol']={options['ftol']} disagree; give one.")
                 options['ftol'] = tolerance
             if max_evaluations is not None:
                 options['max_nfev'] = max_evaluations

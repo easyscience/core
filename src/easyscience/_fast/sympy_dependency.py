@@ -67,6 +67,7 @@ def unregister_function(name: str) -> None:
     _USER_FUNCTIONS.pop(name, None)
 
 
+_SYMPY_WRAPPERS = {'Integer', 'Float', 'Rational'}  # parse_expr wraps numbers in these; a dependency key must not shadow them
 _BINARY = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod)
 _UNARY = (ast.USub, ast.UAdd, ast.Not)
 _COMPARE = (ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq)
@@ -197,7 +198,7 @@ def _check_identifier(name: object, taken: set[str]) -> None:
 
 def _check_names(names: Sequence[str]) -> None:
     """Names are dependency-map keys, i.e. user input: plain, unique ASCII identifiers only, never code."""
-    taken = set(_NUMPY_FUNCTIONS) | set(_CONSTANTS) | set(_USER_FUNCTIONS)
+    taken = set(_NUMPY_FUNCTIONS) | set(_CONSTANTS) | set(_USER_FUNCTIONS) | _SYMPY_WRAPPERS
     for name in names:
         _check_identifier(name, taken)
         taken.add(name)

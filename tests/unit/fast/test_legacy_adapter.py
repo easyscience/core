@@ -13,6 +13,8 @@ from easyscience import Fitter
 from easyscience import Parameter
 from easyscience import global_object
 from easyscience._fast import legacy_adapter
+from easyscience._fast.sympy_dependency import UnsafeExpression
+from easyscience._fast.sympy_dependency import gate
 from easyscience._fast.legacy_adapter import LegacyFastFitter
 from easyscience._fast.legacy_adapter import LegacyFastMultiFitter
 from easyscience.base_classes import ModelBase
@@ -339,3 +341,70 @@ def test_multi_fitter_equals_stock_with_dependents():
     assert fast[0].n_evaluations == stock[0].n_evaluations
     assert fast[0].chi2 == pytest.approx(stock[0].chi2, rel=1e-10)
     assert (fa.m.value, fb.m.value, fa._e.value, fb._e.value) == pytest.approx((sa.m.value, sb.m.value, sa._e.value, sb._e.value), rel=1e-8)
+
+
+class Shared(ModelBase):
+    """Two fit objects read the same free parameters and the same dependent."""
+
+    def __init__(self, m, c, d):
+        super().__init__()
+        self._m, self._c, self._d = m, c, d
+
+    @property
+    def m(self):
+        return self._m
+
+    @property
+    def c(self):
+        return self._c
+
+    def __call__(self, x):
+        return self._m.value * x + self._c.value + 1e-3 * self._d.value
+
+
+def _shared_pair():
+    m, c = Parameter(1.0, min=-10, max=10, fixed=False), Parameter(0.5, min=-10, max=10, fixed=False)
+    d = Parameter(0.0)
+    d.make_dependent_on('2 * m + c', {'m': m, 'c': c})
+    return m, c, d, [Shared(m, c, d), Shared(m, c, d)]
+
+
+def test_multi_fitter_with_a_dependent_shared_by_two_fit_objects_equals_stock():
+    x, y, w = data()
+    ms, cs, ds, stock_objects = _shared_pair()
+    stock = MultiFitter(stock_objects, stock_objects).fit(x=[x, x], y=[y, y + 0.2 * x], weights=[w, w])
+    global_object.registry.clear()
+    mf, cf, df, fast_objects = _shared_pair()
+    fitter = LegacyFastMultiFitter(fast_objects, fast_objects)
+    fast = fitter.fit(x=[x, x], y=[y, y + 0.2 * x], weights=[w, w])
+    assert fitter.used_fast_path is True
+    assert fast[0].n_evaluations == stock[0].n_evaluations
+    assert (mf.value, cf.value, df.value) == pytest.approx((ms.value, cs.value, ds.value), rel=1e-8)
+
+
+def test_hostile_dependency_names_that_shadow_the_sympy_number_wrappers_are_refused():
+    for name in ('Integer', 'Float', 'Rational'):
+        with pytest.raises(UnsafeExpression):
+            gate(f'2 * {name}', (name,))
+
+
+def test_evaluate_after_a_bound_change_and_the_dependents_state_equal_stock():
+    x, _, _ = data()
+
+    def run(cls):
+        global_object.registry.clear()
+        obj = Line(with_dependent=True, chain=True)
+        fitter = cls(obj, obj)
+
+        def pars(value):
+            return {f'p{obj.m.unique_name}': value, f'p{obj.c.unique_name}': 1.0}
+
+        fitter.minimizer.evaluate(x, pars(2.0))
+        obj.m.max = 2.0  # lower than the next request
+        y = fitter.minimizer.evaluate(x, pars(2.5))
+        return y, (obj.m.value, obj._d.value, obj._e.value, obj._e.min, obj._e.max)
+
+    stock_y, stock_state = run(Fitter)
+    fast_y, fast_state = run(LegacyFastFitter)
+    np.testing.assert_allclose(fast_y, stock_y, rtol=1e-12)
+    assert fast_state == pytest.approx(stock_state, rel=1e-12)

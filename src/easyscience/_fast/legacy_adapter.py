@@ -117,6 +117,7 @@ def _verify(plan: list, free_values: list, dependents: list) -> str | None:
     return None
 
 
+_MAX_VARIANCE_FUNCTIONS = 256
 _VARIANCE_FUNCTIONS: dict = {}  # canonical expression shape -> compiled g; QENS-like fits repeat one shape for every Q
 
 
@@ -126,6 +127,8 @@ def _exact_variance_function(canonical, variable: tuple):
 
     key = (sympy.srepr(canonical), variable)
     if key not in _VARIANCE_FUNCTIONS:
+        if len(_VARIANCE_FUNCTIONS) >= _MAX_VARIANCE_FUNCTIONS:  # a long session with many distinct models must not grow without limit
+            _VARIANCE_FUNCTIONS.clear()
         symbols = [sympy.Symbol(f'x{i}', real=True) for i in range(len(variable))]
         variances = [sympy.Symbol(f'v{i}') for i in range(len(variable))]
         total = sum(
@@ -145,6 +148,9 @@ def apply_exact_variances(free_parameters: list) -> None:
     stock variance (one log line) if it cannot be expressed in raw floats: a desired unit, inputs with different units,
     an expression SymPy cannot take (conditionals) or no SymPy installed. Ancestors are treated as independent of each other:
     ``Parameter`` stores no covariance, so correlations between parameters of one fit are not included.
+
+    The exact variance does not persist: the next public setter or cascade recomputes the variance of a dependent from Scipp
+    again, so it depends on whether a fit or a manual set came last.
     """
     log = global_object.log.getLogger('fitting.fast')
     try:
@@ -247,6 +253,21 @@ class LegacyFastLMFit(LMFit):
 
         _fit_function.__signature__ = self._create_signature(self._cached_pars)
         return _fit_function
+
+    def evaluate(self, x, parameters=None, **kwargs):
+        """
+        Stock ``evaluate`` with the plan rebuilt on every call, so bounds and dependents changed since the last call count.
+
+        The fast write path sets the scalars directly, so the public setters are run afterwards to bring the dependents'
+        bounds and variances up to date, as the stock path does.
+        """
+        self._fit_function = None
+        try:
+            return super().evaluate(x, parameters, **kwargs)
+        finally:
+            if self.used_fast_path:
+                for parameter in self._cached_pars.values():
+                    parameter.value = float(parameter.value)
 
     def fit(self, *args, **kwargs):
         results = super().fit(*args, **kwargs)
