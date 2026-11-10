@@ -346,94 +346,30 @@ WPs consume `ParameterArray`.
 - Not done: `LegacyFastMultiFitter` shared-dependent/dup cases beyond
   one equals-stock test.
 
-## WP4 scipy engine + grouped Jacobian: merged into `fast` (2026-11-10)
+## Latest state of the `fast` branch (2026-11-10)
 
-- Branch `fast-wp4-scipy-engine`, commits (port) + 1623a2a (review
-  fixes). Ported `scipy_engine.py` and its tests; the tests no longer
-  import `benchmarks.harness.workloads` (self-contained QENS-like
-  workload in the test file). `engine_kwargs['jacobian_blocks']` kept as
-  the pattern API.
-- Review (feature-dev:code-reviewer; it ran nothing, all findings were
-  "unverified"). I ran each Important finding: CONFIRMED and fixed: (1)
-  `LMFit_powell` and unknown kwargs silently ignored (now
-  NotImplementedError / TypeError); (2) N == n_params gave errors None,
-  lmfit gives values (now max(1, N-n)); (5) `loss='huber'` on a bounded
-  problem raised from `lm` (now goes straight to `trf`). REFUTED: (3)
-  "lmfit gives None at a bound": measured here lmfit errors m=3.147,
-  scipy m=0.144 at m_max=2.0, both finite and different; left as
-  documented "not validated against lmfit". Not changed: (4)
-  `n_evaluations` describes the final run only and `max_nfev` does not
-  bound the Jacobian's model calls (documented difference, equality gate
-  does not compare it for scipy routes). Found by my own test, not the
-  review: a model returning NaN gave `success=True, chi2=nan` (now
-  raises FitError, parameters restored). Also `method_used` cleared at
-  the start and set after the write-back.
-- Equality gate (`--sparse-jacobian`, rtol per harness for scipy routes;
-  exit 0, no ResultMismatch) and speed, measured here, same session,
-  interleaved, `taskset -c 2`, repeats 5, rounds 3, NOT final: qens-10
-  WP2 3.737x / WP4 4.362x (head 0.0508 s -> 0.0435 s: 1.17x over WP2,
-  criterion 1.1x: met); qens-40 WP2 3.115x / WP4 6.205x (0.4930 s ->
-  0.2483 s: 1.99x, criterion 2.0x: point estimate 0.5 % short, inside
-  the A/A band 0.94-1.08); qens-qtb-40 WP2 3.674x / WP4 6.023x (1.3548 s
-  -> 0.8305 s: 1.63x, criterion 1.7x: point estimate 4 % short, inside
-  the A/A band). Earlier run before the review fixes: 4.521x / 6.322x /
-  5.886x vs develop. Verdict by the brief: not a miss beyond the A/A
-  band; the benchmarking machine (WP6) decides.
-- Tests: default env `1396 passed, 58 skipped`; fast-spike-env
-  `1453 passed, 1 skipped` (merged `fast`). License header script: "All
-  Python files have valid SPDX headers."
-  (`python tools/license_headers.py check ...`, run directly).
-- Test coverage not added (reviewer's list): start exactly at a bound,
-  wrong-length model output, `jacobian_blocks` with `max_evaluations`,
-  `tolerance` + `minimizer_kwargs['ftol']` collision.
+This section replaces the per-package entries that used to follow here. Earlier entries above are the working log and keep their original package labels (WP0 to WP7). For the overview in plain terms see `WP6-overview.md`.
 
-## Final state (2026-11-10)
+**What was done after the first six packages**
+- The scipy engine with the grouped Jacobian was added. A reviewer found that unsupported minimizer methods and unknown keyword arguments were silently ignored, that a fit with as many points as parameters returned no errors, and that a non-linear loss on a bounded problem crashed. All three are fixed. One claim in that review was wrong: lmfit does not return `None` errors at a bound. Both engines return finite values there (3.147 for lmfit, 0.144 for scipy on the same fit), and the module docstring says they are not validated against each other. My own test found a fourth problem: a model returning NaN gave `success=True` with `chi2=nan`. That now raises `FitError` and restores the parameters.
+- `Fitter.fit` now restores its function when a fit fails. The test failed before the fix.
+- `evaluate()` on the compiled-dependents engine rebuilds its plan on each call, so a bound changed after the first call is honoured. A probe showed the difference from stock before the fix. The committed test passes, but I did not run it against the unfixed code.
+- Smaller fixes: a `tolerance` that disagrees with `minimizer_kwargs['ftol']` is refused, the variance cache is capped at 256 entries, `Integer`, `Float` and `Rational` are refused as dependency names, and the `fast = ['sympy']` extra was added to `pyproject.toml`.
+- `pixi run fix` was run in the reference checkout by the owner. Its 71 changed files were split into four commits (formatting of Python files, of result JSON, of docs, and the ledger). All 25 JSON files load to identical content.
+- `pixi run check` on `fast`: all 8 hooks pass (`ce526da`). The first run failed the lint, format, docstring and prettier hooks, and I fixed each. Prettier needed `node_modules` from the reference checkout, linked in temporarily.
 
-- `fast` = c64c5de contains WP0, WP7, WP5, WP2, WP1, WP3, WP4 and the
-  SPDX sweep. Nothing pushed, no PRs.
-- WP6 is yours (benchmarking machine). `pixi run check`: NOT RUN
-  (project rule).
+**Measured numbers** (this laptop, AC power, `performance` governor, one pinned CPU, 15 fits per side, one run per cell)
+- Control, `develop` against `develop`: 0.978x, 0.990x, 0.993x.
+- Model written as `f(x, p)` with everything on: 5.15x, 8.45x, 6.60x on qens-10, qens-40, qens-qtb-40.
+- Existing model, unchanged, with everything on: 3.22x, 2.87x, 3.10x.
+- The scipy engine over the native lmfit path: 1.23x, 1.86x, 1.74x. The aim was 1.1x, 2.0x, 1.7x, so qens-40 falls 7 % short. An earlier run gave 1.99x.
+- asteval calls per qens-10 fit: 300 on stock, 40 on `fast`. All 40 happen when fitted values are written back.
+- Equality check against `develop`: all runs passed.
 
-## Remaining items + WP6 local run (2026-11-10)
-
-- Done: `Fitter.fit` restores `fit_function` in a `finally` (branch
-  `fast-wp0-fit-restore`, test
-  `tests/unit/fitting/test_fitter_restore.py`, failed before:
-  reproduced); hardening branch `fast-hardening`: `evaluate()` on the
-  legacy fast engine rebuilds the plan and re-runs the setters (probe
-  showed fast != stock after a bound change before the fix; the
-  committed test was not run against the unfixed code), `tolerance` vs
-  `minimizer_kwargs['ftol']` disagreement refused, bounded
-  `_VARIANCE_FUNCTIONS` (256), `Integer/Float/Rational` refused as
-  dependency keys, `fast = ['sympy']` extra in `pyproject.toml`, tests
-  for start-on-bound (scipy chi2 38.563 vs lmfit 38.630 measured: scipy
-  better), wrong-length model output, `jacobian_blocks` +
-  `max_evaluations`, `jac` + `jacobian_blocks` collision, a dependent
-  shared by two fit objects. `fast` = ec45712. Suites: default
-  `1405 passed, 58 skipped`; fast-spike-env `1462 passed, 1 skipped`.
-- Exact variance persistence: documented in `apply_exact_variances`, not
-  changed.
-- WP6 on THIS machine (not confirmed to be "the benchmarking machine"):
-  AC=1, governor performance before and after; `taskset -c 2`, repeats 5
-  x rounds 3 (15 fits per side), interleaved, base develop 5660552, head
-  `fast` ec45712; raw lines in
-  `benchmarks/WP6-local-run-2026-11-10.txt`. Equality gate: all 15 runs
-  exit 0. A/A (develop vs develop): 0.978x / 0.990x / 0.993x (qens-10 /
-  -40 / -qtb-40), all "indistinguishable". One A/A per workload, so the
-  band 0.94-1.08 is not re-measured, only consistent.
-  | WP                                                           | qens-10                                                    | qens-40 | qens-qtb-40 | criterion                                   |
-  | ------------------------------------------------------------ | ---------------------------------------------------------- | ------- | ----------- | ------------------------------------------- |
-  | WP1 vs develop                                               | 2.930x (verdict "indistinguishable": head spread 0.2131 s) | 2.587x  | 2.975x      | >= 2.5x on qens-10/-40: point estimates met |
-  | WP2 vs develop                                               | 3.802x                                                     | 3.064x  | 3.587x      | >= 3x: met (qens-40 by 2 %)                 |
-  | WP5 over WP2 (0.0489/0.0445; 0.4562/0.4097; 1.2683/1.2061 s) | 1.10x                                                      | 1.11x   | 1.05x       | +9 % / +13 %: 10 % / 11 %                   |
-  | WP4 over WP2 (0.0489/0.0399; 0.4562/0.2452; 1.2683/0.7309 s) | 1.23x                                                      | 1.86x   | 1.74x       | 1.1x / 2.0x / 1.7x: met / 7 % short / met   |
-  | WP4 vs develop 4.587x / 6.233x / 6.129x.                     |
-- Open from this run: qens-40 WP4 over WP2 is 1.86x here and was 1.99x
-  in an earlier run today; criterion 2.0x not reliably met on this
-  machine. qens-10 WP1 still carries the large head spread (also 0.2650
-  s earlier), cause not investigated.
-
-## pixi run fix / check, combined speedup (2026-11-10, after the owner ran `pixi run fix` in the reference checkout)
-- Reference checkout: the 71 modified files were split into 4 commits (ruff format/lint on .py; prettier on result JSON, content verified identical by json.load comparison of all 25 files; prettier on docs/pixi.toml/dashboard; the ledger and plans). Prototype tests after the fix: `1395 passed, 1 skipped`.
-- `fast` (ce526da): `pixi run check` run by me, all 8 hooks Passed. Faults found first: py-lint (4 fixed by ruff), py-format (17 files), docstring-lint (pydoclint DOC1xx/2xx/5xx in 9 functions, fixed by writing numpydoc sections), nonpy-format (prettier-plugin-toml not found in the worktree; passed with node_modules from the reference checkout linked in temporarily, link removed). `pixi.lock` gets modified by running pixi in a worktree; reverted each time.
-- Combined, measured here (same conditions as the WP6 run, one run each, vs develop 5660552): native model + WP4/K + WP5 names: 5.154x / 8.450x / 6.596x (qens-10 / -40 / -qtb-40). Legacy model + WP1 + WP5: 3.224x ("indistinguishable", spread 0.2308 s) / 2.873x / 3.099x.
+**Not done**
+- The qens-10 fits of existing models vary a lot between runs, and I did not find out why.
+- The numbers have not been repeated on the machine used for final benchmarks.
+- Dependent variances still ignore the covariance between fitted parameters, in stock and in `fast`.
+- Tests I did not add: a model that fails halfway through a multi-fitter run.
+- Differences from stock that are intended: the variance of a diamond dependency (`49·var(m)` against stock `37·var(m)`) and the exact variance not surviving the next setter.
+- Branches are named `fast-wp<N>-...` rather than `fast/wp<N>-...`, and `DESIGN-fast.md` omits some dependency edges between packages.

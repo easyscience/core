@@ -1,30 +1,36 @@
-# The `fast` branch: what it adds and what it gains
+# The `fast` branch: what it adds and how much faster it is
 
-Measured on the author's laptop, **not confirmed as the benchmarking machine**: AC power, `performance` governor, one CPU pinned with `taskset`, 15 fits per side, interleaved subprocesses, base `develop` 5660552, `fast` ec45712. Every comparison first checks that chi2 and parameters agree with `develop` (all runs passed). One run per cell: nothing here is final.
+These numbers come from the author's laptop, which has not been confirmed as the machine used for final benchmarks. The laptop was on AC power with the `performance` governor, one CPU was pinned with `taskset`, and each side ran 15 fits in interleaved subprocesses. The baseline is `develop` (5660552) and the branch is `fast` (ec45712). Before any timing counts, the harness checks that chi2 and the fitted parameters match `develop`, and every run passed that check. Each cell is a single run, so treat the numbers as a first measurement.
 
 ## What the branch contains
 
 | feature | what it does | who benefits |
 |---|---|---|
-| Fit a model written as `f(x, p)` (`FastFitter`, `FastMultiFitter`) | the model computes its own dependent quantities from a flat parameter vector; no per-evaluation `Parameter` bookkeeping | new components |
-| Block of parameters (`ParameterArray`) | N values with bounds, free mask and variances as float64 arrays; no arithmetic operators | the native fitters |
-| Compiled dependents for existing models (`LegacyFastFitter`) | dependent expressions compiled once behind a safe whitelist instead of asteval at every step; stock engine for anything it cannot prove safe | existing models, no code change |
-| Exact variance of dependents | derivative down to the independent parameters, so a shared ancestor counts once (differs from stock on diamond dependencies) | existing models |
-| scipy engine (`ScipyFitter`) with grouped Jacobian | `least_squares` instead of lmfit; parameters that no spectrum shares are perturbed together; declared pattern verified at fit start | multi-spectrum fits |
-| Constant-time unique names | name generation no longer scans every live object | everything that creates many parameters |
-| Correctness fixes in the stock code | NaN from `inf/inf` in `Parameter` division, units restored when an operator fails, `Fitter.fit` restores its function when a fit fails | everyone |
+| Fitting a model written as `f(x, p)` (`FastFitter`, `FastMultiFitter`) | The model computes its own dependent quantities from a flat parameter vector, so no `Parameter` bookkeeping happens on each evaluation. | New components |
+| Block of parameters (`ParameterArray`) | Holds N values with bounds, a free mask and variances as float64 arrays, and has no arithmetic operators. | The native fitters |
+| Compiled dependents for existing models (`LegacyFastFitter`) | Compiles each dependent expression once, behind a safe whitelist, instead of running asteval at every step. Anything it cannot prove safe goes to the stock engine. | Existing models, with no code change |
+| Exact variance of dependents | Differentiates down to the independent parameters, so a shared ancestor counts once. This differs from stock on diamond dependencies. | Existing models |
+| scipy engine with grouped Jacobian (`ScipyFitter`) | Uses `least_squares` instead of lmfit and perturbs together the parameters that no spectrum shares. The declared pattern is checked when the fit starts. | Multi-spectrum fits |
+| Constant-time unique names | Name generation no longer scans every live object. | Anything that creates many parameters |
+| Fixes in the stock code | Fixes NaN from `inf/inf` in `Parameter` division, restores units when an operator fails, and makes `Fitter.fit` restore its function when a fit fails. | Everyone |
 
-## Whole-branch result (everything switched on, against `develop`)
+## Result for the whole branch
+
+With every feature switched on, against `develop`:
 
 | path | qens-10 | qens-40 | qens-qtb-40 |
 |---|---|---|---|
-| model written as `f(x, p)` (+ scipy engine + grouped Jacobian + fast names) | 5.15x | 8.45x | 6.60x |
-| existing model, unchanged (compiled dependents + fast names) | 3.22x (harness: indistinguishable, spread 0.23 s) | 2.87x | 3.10x |
-| control: develop against develop | 0.978x | 0.990x | 0.993x |
+| Model written as `f(x, p)`, with the scipy engine, grouped Jacobian and fast names | 5.15x | 8.45x | 6.60x |
+| Existing model, unchanged (compiled dependents and fast names) | 3.22x (the harness cannot separate it from noise: spread 0.23 s) | 2.87x | 3.10x |
+| Control, `develop` against `develop` | 0.978x | 0.990x | 0.993x |
 
-Tests on the whole branch: `pixi run check` all 8 hooks pass; unit suite `1462 passed, 1 skipped` (with SymPy installed), `1405 passed, 58 skipped` (without).
+The control sits within about 2 % of 1.0x, so differences of that size are noise.
 
-## How much each feature adds (same conditions; for orientation, not for acceptance)
+`pixi run check` passes all 8 hooks. The unit suite gives `1462 passed, 1 skipped` with SymPy installed and `1405 passed, 58 skipped` without it.
+
+## What each feature adds on its own
+
+Same conditions as above. These rows only show where the gain comes from; the whole-branch table is the result.
 
 | config | workload | base median (s) | base spread | head median (s) | head spread | speedup | harness verdict |
 |---|---|---|---|---|---|---|---|
@@ -45,7 +51,7 @@ Tests on the whole branch: `pixi run check` all 8 hooks pass; unit suite `1462 p
 | native model + scipy engine + grouped Jacobian | qens-qtb-40 | 4.4798 | 0.0845 | 0.7309 | 0.0298 | 6.129x | head faster |
 
 
-## Where asteval time goes (qens-10, cProfile, so times are inflated)
+## Where asteval time goes on qens-10 (measured with cProfile, so the times are inflated)
 
 | | stock | `fast`, existing model |
 |---|---|---|
@@ -53,10 +59,10 @@ Tests on the whole branch: `pixi run check` all 8 hooks pass; unit suite `1462 p
 | time inside asteval | 0.352 s (87 % of the fit) | 0.045 s (31 % of a 0.144 s fit) |
 | one dependent recompute | 384 us | 0.12 us |
 
-The 40 remaining calls are the write-back after convergence, not the optimiser loop.
+The 40 remaining calls all happen when the fitted values are written back after convergence. None come from the optimiser loop.
 
-## Open
+## Still open
 
-- qens-40 with the scipy engine is 1.86x over the native lmfit path in this run (1.99x in an earlier one); the aim was 2.0x.
-- The large spread on qens-10 for existing models is unexplained.
-- Not yet measured on the machine that decides.
+- With the scipy engine, qens-40 is 1.86x faster than the native lmfit path in this run and was 1.99x in an earlier one. The target was 2.0x.
+- Fits of existing models on qens-10 vary a lot between runs (spread 0.21 to 0.27 s), and I have not found out why.
+- These numbers need to be repeated on the machine you use for final benchmarks.
