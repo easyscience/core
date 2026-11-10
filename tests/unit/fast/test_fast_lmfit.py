@@ -68,9 +68,14 @@ def test_equals_legacy_fitter():
     assert fast.success and legacy.success
     assert fast.n_evaluations == legacy.n_evaluations
     assert fast.chi2 == pytest.approx(legacy.chi2, rel=1e-10)
-    for name in ('m', 'c'):  # the result follows the order of `parameters=`, so compare per parameter
+    for name in (
+        'm',
+        'c',
+    ):  # the result follows the order of `parameters=`, so compare per parameter
         got = fast.p['p' + getattr(fast_obj, name).unique_name]
-        assert got == pytest.approx(legacy.p['p' + getattr(legacy_obj, name).unique_name], rel=1e-10)
+        assert got == pytest.approx(
+            legacy.p['p' + getattr(legacy_obj, name).unique_name], rel=1e-10
+        )
     assert fast_obj.m.value == pytest.approx(legacy_obj.m.value, rel=1e-10)
     assert fast_obj.m.error == pytest.approx(legacy_obj.m.error, rel=1e-8)
 
@@ -138,7 +143,9 @@ def test_explicit_parameter_order_defines_p():
     # declaration order (m, c) differs from the get_free_parameters() order (c, m)
     f = FastFitter(obj, lambda x, p: p[0] * x + p[1], parameters=[obj.m, obj.c])
     result = f.fit(x, y, weights=w)
-    assert obj.m.value == pytest.approx(3.0, abs=0.05) and obj.c.value == pytest.approx(-1.0, abs=0.05)
+    assert obj.m.value == pytest.approx(3.0, abs=0.05) and obj.c.value == pytest.approx(
+        -1.0, abs=0.05
+    )
     assert result.success
 
 
@@ -147,7 +154,9 @@ def test_explicit_parameter_order_must_match_free_parameters():
     with pytest.raises(FitError, match='free'):
         FastFitter(obj, native, parameters=[obj.m]).fit(*data()[:2], weights=data()[2])
     with pytest.raises(FitError, match='free'):
-        FastFitter(obj, native, parameters=[obj.m, obj.c, obj.k]).fit(*data()[:2], weights=data()[2])
+        FastFitter(obj, native, parameters=[obj.m, obj.c, obj.k]).fit(
+            *data()[:2], weights=data()[2]
+        )
 
 
 def test_parameters_argument_is_required():
@@ -192,7 +201,9 @@ def test_multi_fitter_equals_legacy_multi_fitter():
     legacy = MultiFitter([la, lb], [la.legacy, lb.legacy]).fit(x=[x, x], y=[y, y2], weights=[w, w])
     fa, fb = Line(), Line()
     fast = FastMultiFitter(
-        [fa, fb], [lambda xx, p: p[0] * xx + p[1], lambda xx, p: p[2] * xx + p[3]], parameters=[fa.m, fa.c, fb.m, fb.c]
+        [fa, fb],
+        [lambda xx, p: p[0] * xx + p[1], lambda xx, p: p[2] * xx + p[3]],
+        parameters=[fa.m, fa.c, fb.m, fb.c],
     ).fit(x=[x, x], y=[y, y2], weights=[w, w])
     for f, l in zip(fast, legacy):
         assert f.n_evaluations == l.n_evaluations

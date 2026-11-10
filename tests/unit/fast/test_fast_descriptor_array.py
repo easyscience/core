@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 
 from easyscience import global_object
-from easyscience.variable import DescriptorArray
 from easyscience._fast.descriptor_array import FastDescriptorArray
+from easyscience.variable import DescriptorArray
 
 
 @pytest.fixture(autouse=True)
@@ -55,8 +55,17 @@ def test_constructor_errors_match(kwargs):
 
 @pytest.mark.parametrize(
     'operation',
-    [lambda a: a + 1, lambda a: 1 + a, lambda a: a - 1, lambda a: a * a, lambda a: a / 2,
-     lambda a: a**2, lambda a: -a, lambda a: abs(a), lambda a: a[0]],
+    [
+        lambda a: a + 1,
+        lambda a: 1 + a,
+        lambda a: a - 1,
+        lambda a: a * a,
+        lambda a: a / 2,
+        lambda a: a**2,
+        lambda a: -a,
+        lambda a: abs(a),
+        lambda a: a[0],
+    ],
 )
 def test_arithmetic_raises_type_error(operation):
     with pytest.raises(TypeError):

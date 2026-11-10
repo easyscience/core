@@ -13,16 +13,18 @@ from easyscience import Fitter
 from easyscience import Parameter
 from easyscience import global_object
 from easyscience._fast import legacy_adapter
-from easyscience._fast.sympy_dependency import UnsafeExpression
-from easyscience._fast.sympy_dependency import gate
 from easyscience._fast.legacy_adapter import LegacyFastFitter
 from easyscience._fast.legacy_adapter import LegacyFastMultiFitter
+from easyscience._fast.sympy_dependency import UnsafeExpression
+from easyscience._fast.sympy_dependency import gate
 from easyscience.base_classes import ModelBase
 from easyscience.fitting.minimizers import FitError
 from easyscience.fitting.multi_fitter import MultiFitter
 
-
-needs_sympy = pytest.mark.skipif(importlib.util.find_spec('sympy') is None, reason='exact variances need SymPy (fast-spike environment)')
+needs_sympy = pytest.mark.skipif(
+    importlib.util.find_spec('sympy') is None,
+    reason='exact variances need SymPy (fast-spike environment)',
+)
 
 
 @pytest.fixture(autouse=True)
@@ -31,7 +33,9 @@ def _clean():
 
 
 class Line(ModelBase):
-    def __init__(self, with_dependent=False, expression='2 * m', unit='', c_unit='', m0=1.0, chain=False):
+    def __init__(
+        self, with_dependent=False, expression='2 * m', unit='', c_unit='', m0=1.0, chain=False
+    ):
         super().__init__()
         self._m = Parameter(m0, min=-10, max=10, fixed=False, unit=unit)
         self._c = Parameter(0.5, min=-10, max=10, fixed=False, unit=c_unit)
@@ -85,7 +89,9 @@ def test_dependent_falls_back_equals_stock_and_logs_reason(caplog):
     logger.addHandler(caplog.handler)
     logger.setLevel(logging.INFO)
     try:
-        stock, fast, fitter, a, b = stock_and_fast(with_dependent=True, expression='m + sum([1, 2])')
+        stock, fast, fitter, a, b = stock_and_fast(
+            with_dependent=True, expression='m + sum([1, 2])'
+        )
     finally:
         logger.removeHandler(caplog.handler)
         logger.setLevel(logging.NOTSET)
@@ -103,7 +109,9 @@ def test_no_observer_notifications_during_the_loop():
         original = p._notify_observers
         p._notify_observers = lambda original=original: (calls.append(1), original())
     LegacyFastFitter(model, model).fit(x, y, weights=w)
-    assert len(calls) <= 4  # final write-back only: value and error of 2 parameters, not one per iteration
+    assert (
+        len(calls) <= 4
+    )  # final write-back only: value and error of 2 parameters, not one per iteration
 
 
 def test_model_exception_restores_values_and_raises_fiterror():
@@ -138,7 +146,9 @@ def _equal_to_stock(**kwargs):
     for stock_p, fast_p in ((a._d, b._d), (a._e, b._e)):
         if stock_p is not None:
             assert fast_p.value == pytest.approx(stock_p.value, rel=1e-10)
-            if fast_p is not b._e:  # `e = 3*d + m` uses m twice: its variance is the exact one, see the diamond test below
+            if (
+                fast_p is not b._e
+            ):  # `e = 3*d + m` uses m twice: its variance is the exact one, see the diamond test below
                 assert fast_p.variance == pytest.approx(stock_p.variance, rel=1e-6)
             assert str(fast_p.unit) == str(stock_p.unit)
             assert (fast_p.min, fast_p.max) == pytest.approx((stock_p.min, stock_p.max))
@@ -150,7 +160,9 @@ def test_chained_dependent_is_compiled_and_equals_stock():
 
 
 def test_conditional_dependent_is_compiled_and_follows_the_branch_across_zero():
-    _equal_to_stock(expression='m if m.value > 0 else -m', m0=-1.0)  # the fit moves m from -1 to +3, through the branch point
+    _equal_to_stock(
+        expression='m if m.value > 0 else -m', m0=-1.0
+    )  # the fit moves m from -1 to +3, through the branch point
 
 
 def test_dependents_with_one_shared_unit_are_compiled():
@@ -159,7 +171,9 @@ def test_dependents_with_one_shared_unit_are_compiled():
 
 
 def test_inputs_with_different_units_fall_back():
-    _, _, fitter, _, _ = stock_and_fast(with_dependent=True, unit='m', c_unit='cm', expression='m + c')
+    _, _, fitter, _, _ = stock_and_fast(
+        with_dependent=True, unit='m', c_unit='cm', expression='m + c'
+    )
     assert fitter.used_fast_path is False
 
 
@@ -178,7 +192,10 @@ def _update_calls(fitter_class, **kwargs):
 @pytest.mark.parametrize('kwargs', [{}, {'chain': True}])
 def test_cascade_is_not_run_per_evaluation_for_compiled_dependents(kwargs):
     stock, fast = _update_calls(Fitter, **kwargs), _update_calls(LegacyFastFitter, **kwargs)
-    assert fast * 3 < stock, (stock, fast)  # only the write-back after convergence, not one per evaluation
+    assert fast * 3 < stock, (
+        stock,
+        fast,
+    )  # only the write-back after convergence, not one per evaluation
 
 
 @needs_sympy
@@ -188,7 +205,9 @@ def test_diamond_dependent_gets_the_exact_variance_not_the_stock_one():
     assert a._e.variance == pytest.approx(37 * a.m.variance, rel=1e-6)
     assert b.m.variance == pytest.approx(a.m.variance, rel=1e-6)
     assert b._e.variance == pytest.approx(49 * b.m.variance, rel=1e-6)
-    assert b._d.variance == pytest.approx(4 * b.m.variance, rel=1e-6)  # one appearance: exact equals stock
+    assert b._d.variance == pytest.approx(
+        4 * b.m.variance, rel=1e-6
+    )  # one appearance: exact equals stock
 
 
 @needs_sympy
@@ -197,7 +216,9 @@ def test_dependents_keep_the_stock_variance_when_the_exact_one_cannot_be_written
     logger.addHandler(caplog.handler)
     logger.setLevel(logging.INFO)
     try:
-        stock, fast, fitter, a, b = stock_and_fast(with_dependent=True, expression='m if m.value > 0 else -m', m0=-1.0)
+        stock, fast, fitter, a, b = stock_and_fast(
+            with_dependent=True, expression='m if m.value > 0 else -m', m0=-1.0
+        )
     finally:
         logger.removeHandler(caplog.handler)
     assert b._d.variance == pytest.approx(a._d.variance, rel=1e-6)
@@ -235,31 +256,44 @@ def _log_to(caplog, level=None):
 
 
 def test_a_fallback_gives_the_stock_result_including_the_variances_of_dependents(monkeypatch):
-    monkeypatch.setattr(legacy_adapter, '_plan', lambda free, compiler: ('forced for this test', []))
+    monkeypatch.setattr(
+        legacy_adapter, '_plan', lambda free, compiler: ('forced for this test', [])
+    )
     stock, fast, fitter, a, b = stock_and_fast(with_dependent=True, chain=True)
     assert fitter.used_fast_path is False
-    assert b._e.variance == pytest.approx(a._e.variance, rel=1e-10)  # 37 var(m), not the exact 49 var(m)
+    assert b._e.variance == pytest.approx(
+        a._e.variance, rel=1e-10
+    )  # 37 var(m), not the exact 49 var(m)
     assert b._d.variance == pytest.approx(a._d.variance, rel=1e-10)
 
 
 def test_the_fallback_is_logged_at_a_level_that_is_shown_by_default(monkeypatch, caplog):
-    monkeypatch.setattr(legacy_adapter, '_plan', lambda free, compiler: ('forced for this test', []))
+    monkeypatch.setattr(
+        legacy_adapter, '_plan', lambda free, compiler: ('forced for this test', [])
+    )
     logger = _log_to(caplog)  # no level set: the package logger's own default decides
     try:
         stock_and_fast(with_dependent=True)
     finally:
         logger.removeHandler(caplog.handler)
-    assert any('forced for this test' in r.getMessage() and r.levelno >= logging.WARNING for r in caplog.records)
+    assert any(
+        'forced for this test' in r.getMessage() and r.levelno >= logging.WARNING
+        for r in caplog.records
+    )
 
 
-def test_a_compiled_function_that_fails_at_the_current_point_falls_back_with_a_log_line(monkeypatch, caplog):
+def test_a_compiled_function_that_fails_at_the_current_point_falls_back_with_a_log_line(
+    monkeypatch, caplog
+):
     def broken_compiler(expression, names):
         def function(*values):
             raise OverflowError('injected')
 
         return function
 
-    monkeypatch.setattr(legacy_adapter.LegacyFastLMFit, 'dependency_compiler', staticmethod(broken_compiler))
+    monkeypatch.setattr(
+        legacy_adapter.LegacyFastLMFit, 'dependency_compiler', staticmethod(broken_compiler)
+    )
     logger = _log_to(caplog)
     try:
         stock, fast, fitter, a, b = stock_and_fast(with_dependent=True)
@@ -326,7 +360,13 @@ def test_a_model_that_fails_mid_fit_restores_values_and_dependents():
     before = (model.m.value, model.c.value, model._d.value, model._e.value, model._e.variance)
     with pytest.raises(FitError):
         LegacyFastFitter(model, model).fit(x, y, weights=w)
-    assert (model.m.value, model.c.value, model._d.value, model._e.value, model._e.variance) == before
+    assert (
+        model.m.value,
+        model.c.value,
+        model._d.value,
+        model._e.value,
+        model._e.variance,
+    ) == before
 
 
 def test_multi_fitter_equals_stock_with_dependents():
@@ -340,7 +380,9 @@ def test_multi_fitter_equals_stock_with_dependents():
     assert fitter.used_fast_path is True
     assert fast[0].n_evaluations == stock[0].n_evaluations
     assert fast[0].chi2 == pytest.approx(stock[0].chi2, rel=1e-10)
-    assert (fa.m.value, fb.m.value, fa._e.value, fb._e.value) == pytest.approx((sa.m.value, sb.m.value, sa._e.value, sb._e.value), rel=1e-8)
+    assert (fa.m.value, fb.m.value, fa._e.value, fb._e.value) == pytest.approx(
+        (sa.m.value, sb.m.value, sa._e.value, sb._e.value), rel=1e-8
+    )
 
 
 class Shared(ModelBase):
@@ -363,7 +405,10 @@ class Shared(ModelBase):
 
 
 def _shared_pair():
-    m, c = Parameter(1.0, min=-10, max=10, fixed=False), Parameter(0.5, min=-10, max=10, fixed=False)
+    m, c = (
+        Parameter(1.0, min=-10, max=10, fixed=False),
+        Parameter(0.5, min=-10, max=10, fixed=False),
+    )
     d = Parameter(0.0)
     d.make_dependent_on('2 * m + c', {'m': m, 'c': c})
     return m, c, d, [Shared(m, c, d), Shared(m, c, d)]
@@ -372,14 +417,18 @@ def _shared_pair():
 def test_multi_fitter_with_a_dependent_shared_by_two_fit_objects_equals_stock():
     x, y, w = data()
     ms, cs, ds, stock_objects = _shared_pair()
-    stock = MultiFitter(stock_objects, stock_objects).fit(x=[x, x], y=[y, y + 0.2 * x], weights=[w, w])
+    stock = MultiFitter(stock_objects, stock_objects).fit(
+        x=[x, x], y=[y, y + 0.2 * x], weights=[w, w]
+    )
     global_object.registry.clear()
     mf, cf, df, fast_objects = _shared_pair()
     fitter = LegacyFastMultiFitter(fast_objects, fast_objects)
     fast = fitter.fit(x=[x, x], y=[y, y + 0.2 * x], weights=[w, w])
     assert fitter.used_fast_path is True
     assert fast[0].n_evaluations == stock[0].n_evaluations
-    assert (mf.value, cf.value, df.value) == pytest.approx((ms.value, cs.value, ds.value), rel=1e-8)
+    assert (mf.value, cf.value, df.value) == pytest.approx(
+        (ms.value, cs.value, ds.value), rel=1e-8
+    )
 
 
 def test_hostile_dependency_names_that_shadow_the_sympy_number_wrappers_are_refused():

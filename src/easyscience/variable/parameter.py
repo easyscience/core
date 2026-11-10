@@ -24,7 +24,8 @@ def _bound_quotient(numerator: float, denominator: float) -> float:
     """
     Quotient of two interval bounds.
 
-    ``inf / inf`` takes the sign of the limit instead of NaN, which widens the interval and never narrows it.
+    ``inf / inf`` takes the sign of the limit instead of NaN, which
+    widens the interval and never narrows it.
     """
     if np.isinf(numerator) and np.isinf(denominator):
         return float(np.sign(numerator) * np.sign(denominator) * np.inf)

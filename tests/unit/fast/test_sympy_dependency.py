@@ -6,7 +6,9 @@ import importlib.util
 import numpy as np
 import pytest
 
-needs_sympy = pytest.mark.skipif(importlib.util.find_spec("sympy") is None, reason="needs SymPy (fast-spike environment)")
+needs_sympy = pytest.mark.skipif(
+    importlib.util.find_spec('sympy') is None, reason='needs SymPy (fast-spike environment)'
+)
 
 from asteval import Interpreter
 
@@ -20,21 +22,86 @@ from easyscience._fast.sympy_dependency import unregister_function
 NAMES = ('a', 'b', 'x', 'temperature')
 
 VALID = [
-    '2*a', '2 * a', 'a + b', 'a - b', 'a * b / (1 + x)', '-a', '+a', 'a ** 2', 'a ** 0.5', 'a % 3',
-    '2 * temperature + 5', 'sqrt(a**2 + b**2)', 'exp(-a) / (1 + exp(-b))', 'log(1 + x**2)',
-    'sin(a) * cos(b) + tan(x)', 'abs(a - b)', '0.6582 * a * x**2 / (1 + a * x**2 * b)', '1e-3 * a', '(a + b) * (a - b)',
+    '2*a',
+    '2 * a',
+    'a + b',
+    'a - b',
+    'a * b / (1 + x)',
+    '-a',
+    '+a',
+    'a ** 2',
+    'a ** 0.5',
+    'a % 3',
+    '2 * temperature + 5',
+    'sqrt(a**2 + b**2)',
+    'exp(-a) / (1 + exp(-b))',
+    'log(1 + x**2)',
+    'sin(a) * cos(b) + tan(x)',
+    'abs(a - b)',
+    '0.6582 * a * x**2 / (1 + a * x**2 * b)',
+    '1e-3 * a',
+    '(a + b) * (a - b)',
 ]
 
 # Each must be refused by the gate (never reach sympy or eval). Includes unsupported-but-harmless syntax,
 # which the caller turns into a fallback to asteval.
 INJECTION = [
-    "__import__('os').system('echo hi')", '().__class__.__mro__', 'a.__class__', 'a.__class__.__bases__[0]',
-    'lambda: 1', '(lambda x: x)(1)', '[i for i in (1, 2)]', '{i: i for i in (1,)}',
-    'f"{a}"', "'abc'", 'a[0]', '(c := 1)', "eval('1')", "exec('1')", "open('f')", 'print(1)', '__builtins__',
-    '_a', '__a__', 'a; b', 'a +', '', '   ', 'sqrt(a, b=1)', 'sqrt(*args)', 'sqrt(**kw)', 'unknown + 1', 'unknown(a)',
-    'a is b', 'a in b', 'a.unit', 'a.value.real', 'a.value()', 'b.value.value', 'unknown.value', 'a, b', '[a, b]', '(a, b)', '{a}', 'a @ b',
-    'a // b', 'a << 1', 'a & b', '~a', 'await a', 'yield a', '*a', 'a.b.c.d', 'getattr(a, "x")', 'sqrt',
-    '9**9**9', 'a ** 1000', '10**100', '1e300 * 1e300', 'a' * 2000, '+'.join(['a'] * 400),
+    "__import__('os').system('echo hi')",
+    '().__class__.__mro__',
+    'a.__class__',
+    'a.__class__.__bases__[0]',
+    'lambda: 1',
+    '(lambda x: x)(1)',
+    '[i for i in (1, 2)]',
+    '{i: i for i in (1,)}',
+    'f"{a}"',
+    "'abc'",
+    'a[0]',
+    '(c := 1)',
+    "eval('1')",
+    "exec('1')",
+    "open('f')",
+    'print(1)',
+    '__builtins__',
+    '_a',
+    '__a__',
+    'a; b',
+    'a +',
+    '',
+    '   ',
+    'sqrt(a, b=1)',
+    'sqrt(*args)',
+    'sqrt(**kw)',
+    'unknown + 1',
+    'unknown(a)',
+    'a is b',
+    'a in b',
+    'a.unit',
+    'a.value.real',
+    'a.value()',
+    'b.value.value',
+    'unknown.value',
+    'a, b',
+    '[a, b]',
+    '(a, b)',
+    '{a}',
+    'a @ b',
+    'a // b',
+    'a << 1',
+    'a & b',
+    '~a',
+    'await a',
+    'yield a',
+    '*a',
+    'a.b.c.d',
+    'getattr(a, "x")',
+    'sqrt',
+    '9**9**9',
+    'a ** 1000',
+    '10**100',
+    '1e300 * 1e300',
+    'a' * 2000,
+    '+'.join(['a'] * 400),
 ]
 
 
@@ -62,7 +129,10 @@ def _asteval(expression, values):
     return result
 
 
-@pytest.mark.parametrize('compile_values', [pytest.param(compile_sympy_values, marks=needs_sympy, id="sympy"), compile_ast_values])
+@pytest.mark.parametrize(
+    'compile_values',
+    [pytest.param(compile_sympy_values, marks=needs_sympy, id='sympy'), compile_ast_values],
+)
 @pytest.mark.parametrize('expression', VALID)
 def test_compiled_values_equal_asteval(expression, compile_values):
     function = compile_values(expression, NAMES)
@@ -70,10 +140,15 @@ def test_compiled_values_equal_asteval(expression, compile_values):
     for _ in range(5):
         values = dict(zip(NAMES, rng.uniform(0.5, 2.0, size=len(NAMES))))
         expected = _asteval(expression, values)
-        assert function(*[values[n] for n in NAMES]) == pytest.approx(expected, rel=1e-12, abs=1e-15)
+        assert function(*[values[n] for n in NAMES]) == pytest.approx(
+            expected, rel=1e-12, abs=1e-15
+        )
 
 
-@pytest.mark.parametrize('compile_values', [pytest.param(compile_sympy_values, marks=needs_sympy, id="sympy"), compile_ast_values])
+@pytest.mark.parametrize(
+    'compile_values',
+    [pytest.param(compile_sympy_values, marks=needs_sympy, id='sympy'), compile_ast_values],
+)
 def test_compile_refuses_unsafe_before_building_anything(compile_values):
     with pytest.raises(UnsafeExpression):
         compile_values("__import__('os').system('echo hi')", NAMES)
@@ -81,19 +156,41 @@ def test_compile_refuses_unsafe_before_building_anything(compile_values):
 
 # Names come from the dependency map keys, which a user or a deserialised file controls (security review finding).
 BAD_NAMES = [
-    'x): __import__("os").system("echo hi") #', 'a, b', 'a b', '', ' a', 'a.b', '1a', 'a-b', "a'", '_a', '__class__',
-    'lambda', 'None', 'sqrt', 'abs', 'a\nb', 'a;b', 'é!',
+    'x): __import__("os").system("echo hi") #',
+    'a, b',
+    'a b',
+    '',
+    ' a',
+    'a.b',
+    '1a',
+    'a-b',
+    "a'",
+    '_a',
+    '__class__',
+    'lambda',
+    'None',
+    'sqrt',
+    'abs',
+    'a\nb',
+    'a;b',
+    'é!',
 ]
 
 
 @pytest.mark.parametrize('bad', BAD_NAMES)
-@pytest.mark.parametrize('compile_values', [pytest.param(compile_sympy_values, marks=needs_sympy, id="sympy"), compile_ast_values])
+@pytest.mark.parametrize(
+    'compile_values',
+    [pytest.param(compile_sympy_values, marks=needs_sympy, id='sympy'), compile_ast_values],
+)
 def test_compile_refuses_bad_names_before_building_any_code(bad, compile_values):
     with pytest.raises(UnsafeExpression):
         compile_values('1 + 1', ['a', bad])
 
 
-@pytest.mark.parametrize('compile_values', [pytest.param(compile_sympy_values, marks=needs_sympy, id="sympy"), compile_ast_values])
+@pytest.mark.parametrize(
+    'compile_values',
+    [pytest.param(compile_sympy_values, marks=needs_sympy, id='sympy'), compile_ast_values],
+)
 def test_compile_refuses_duplicate_and_non_string_names(compile_values):
     with pytest.raises(UnsafeExpression):
         compile_values('a', ['a', 'a'])
@@ -118,19 +215,32 @@ def custom():
     unregister_function('twice')
 
 
-@pytest.mark.parametrize('compile_values', [pytest.param(compile_sympy_values, marks=needs_sympy, id="sympy"), compile_ast_values])
+@pytest.mark.parametrize(
+    'compile_values',
+    [pytest.param(compile_sympy_values, marks=needs_sympy, id='sympy'), compile_ast_values],
+)
 def test_registered_function_is_compiled_with_any_positional_arity(custom, compile_values):
     f = compile_values('twice(a) + lorentz(x, 0.5)', ('a', 'x'))
     assert f(1.5, 0.3) == pytest.approx(3.0 + 0.5 / (np.pi * (0.09 + 0.25)))
 
 
-@pytest.mark.parametrize('compile_values', [pytest.param(compile_sympy_values, marks=needs_sympy, id="sympy"), compile_ast_values])
+@pytest.mark.parametrize(
+    'compile_values',
+    [pytest.param(compile_sympy_values, marks=needs_sympy, id='sympy'), compile_ast_values],
+)
 def test_pi_and_e_are_available(compile_values):
     assert compile_values('pi * a + e', ('a',))(2.0) == pytest.approx(2 * np.pi + np.e)
 
 
 def test_unregistered_or_misused_custom_names_are_refused(custom):
-    for bad in ('nothing(a)', 'lorentz', 'lorentz()', 'lorentz(*a)', 'lorentz(x=1)', 'twice(a)(1)'):
+    for bad in (
+        'nothing(a)',
+        'lorentz',
+        'lorentz()',
+        'lorentz(*a)',
+        'lorentz(x=1)',
+        'twice(a)(1)',
+    ):
         with pytest.raises(UnsafeExpression):
             gate(bad, NAMES)
     unregister_function('twice')
@@ -156,7 +266,9 @@ from easyscience import Parameter  # noqa: E402
 from easyscience._fast.sympy_dependency import compile_variance  # noqa: E402
 
 
-@pytest.mark.parametrize('expression', ['2*a', 'a + b', 'a * b', 'a / b', 'sqrt(a**2 + b**2)', 'exp(-a) * b', 'a*b + a'])
+@pytest.mark.parametrize(
+    'expression', ['2*a', 'a + b', 'a * b', 'a / b', 'sqrt(a**2 + b**2)', 'exp(-a) * b', 'a*b + a']
+)
 @needs_sympy
 def test_variance_matches_numerical_derivative(expression):
     f = compile_sympy_values(expression, ('a', 'b'))
@@ -182,13 +294,25 @@ def test_repeated_symbol_variance_is_right_where_parameter_arithmetic_ignores_th
     b = Parameter(3.0, variance=0.0)
     c = Parameter(0.0)
     c.make_dependent_on('a * b + a', {'a': a, 'b': b})
-    exact = compile_variance('a * b + a', ('a', 'b'))(2.0, 3.0, 0.25, 0.0)  # (b + 1)^2 var_a = 16 * 0.25 = 4
+    exact = compile_variance('a * b + a', ('a', 'b'))(
+        2.0, 3.0, 0.25, 0.0
+    )  # (b + 1)^2 var_a = 16 * 0.25 = 4
     assert exact == pytest.approx(4.0)
-    assert c.variance != pytest.approx(exact)  # stock treats the two `a` as independent: 9*0.25 + 0.25 = 2.5
+    assert c.variance != pytest.approx(
+        exact
+    )  # stock treats the two `a` as independent: 9*0.25 + 0.25 = 2.5
 
 
-CONDITIONAL = ['a if a.value > 0 else -a', 'a if a > 0 else -a', 'a if a < b else b', 'a if a >= 1 and b <= 3 else 0', 'b if not a > 1 else a',
-               'a if a != b else 2 * a', 'a.value * 2', 'a if a > 0.5 or b > 9 else 3 * b']
+CONDITIONAL = [
+    'a if a.value > 0 else -a',
+    'a if a > 0 else -a',
+    'a if a < b else b',
+    'a if a >= 1 and b <= 3 else 0',
+    'b if not a > 1 else a',
+    'a if a != b else 2 * a',
+    'a.value * 2',
+    'a if a > 0.5 or b > 9 else 3 * b',
+]
 
 
 @pytest.mark.parametrize('expression', CONDITIONAL)
@@ -212,7 +336,12 @@ def test_value_attribute_only_on_a_mapped_name():
             gate(bad, ('a', 'b'))
 
 
-INTEGER_POWER_CHAINS = ['((((9**64)**64)**64)**64)**64', '(999999**64)**64', '((2**64)**64)**64 + a', 'a + (10**64)**64 * b']
+INTEGER_POWER_CHAINS = [
+    '((((9**64)**64)**64)**64)**64',
+    '(999999**64)**64',
+    '((2**64)**64)**64 + a',
+    'a + (10**64)**64 * b',
+]
 
 
 @pytest.mark.parametrize('expression', INTEGER_POWER_CHAINS)
@@ -226,8 +355,20 @@ def test_gate_accepts_large_but_finite_constant_subexpressions():
     gate('(9**64) * a + 10**20', NAMES)
 
 
-NON_BOOLEAN_TESTS = ['a if b else -a', 'a and b', 'a or 1', 'not a', 'a if a.value > 0 and b else 0', '1 if not b else a']
-BOOLEAN_TESTS = ['a if a.value > 0 else -a', 'a if a.value > 0 and b.value > 0 else 0', 'b if not a.value > 1 else a', 'a if (a.value > 0 or b.value > 0) else 1']
+NON_BOOLEAN_TESTS = [
+    'a if b else -a',
+    'a and b',
+    'a or 1',
+    'not a',
+    'a if a.value > 0 and b else 0',
+    '1 if not b else a',
+]
+BOOLEAN_TESTS = [
+    'a if a.value > 0 else -a',
+    'a if a.value > 0 and b.value > 0 else 0',
+    'b if not a.value > 1 else a',
+    'a if (a.value > 0 or b.value > 0) else 1',
+]
 
 
 @pytest.mark.parametrize('expression', NON_BOOLEAN_TESTS)

@@ -28,7 +28,9 @@ def _raise(*_args, **_kwargs):
 def test_scalar_operator_restores_units_when_it_fails(monkeypatch, cls, operator):
     left = cls(1.0, unit='m')
     right = DescriptorNumber(2.0, unit='mm')
-    monkeypatch.setattr(DescriptorNumber, 'full_value', property(_raise))  # fails after the unit conversion
+    monkeypatch.setattr(
+        DescriptorNumber, 'full_value', property(_raise)
+    )  # fails after the unit conversion
     with pytest.raises(RuntimeError, match='injected'):
         getattr(left, operator)(right)
     assert (left.unit, left.value) == ('m', 1.0)

@@ -56,7 +56,9 @@ def test_generation_does_not_iterate_the_registry():
     keep = [EasyBase() for _ in range(200)]
     registry_class = type(global_object.registry)
     original = registry_class.__iter__
-    registry_class.__iter__ = lambda self: (_ for _ in ()).throw(AssertionError('registry scanned'))
+    registry_class.__iter__ = lambda self: (_ for _ in ()).throw(
+        AssertionError('registry scanned')
+    )
     try:
         keep.append(EasyBase())
     finally:
@@ -93,7 +95,9 @@ def _same_names_as_stock(script):
 def test_names_equal_stock_when_a_prefix_has_only_non_numeric_names():
     def script():
         keep = [EasyBase(unique_name='EasyBase_x')]
-        keep.append(EasyBase())  # stock: EasyBase_1, a live 'prefix_' name makes the count start at 0
+        keep.append(
+            EasyBase()
+        )  # stock: EasyBase_1, a live 'prefix_' name makes the count start at 0
         keep.append(EasyBase(unique_name='EasyBase_abc'))
         keep.append(EasyBase())
         return [o.unique_name for o in keep]
