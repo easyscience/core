@@ -103,6 +103,23 @@ def make_jacobian(
     ``bounds=(lower, upper)`` a step that would leave the bounds is
     taken backwards, as scipy does.
 
+
+    Parameters
+    ----------
+    residual : Callable[[np.ndarray], np.ndarray]
+        Residual of all spectra concatenated, as a function of the parameter vector.
+    uses : np.ndarray
+        Boolean ``(n_spectra, n_params)``; ``uses[i, j]`` is true when spectrum ``i`` reads parameter ``j``.
+    sizes : Sequence[int]
+        Number of residual rows of each spectrum.
+    bounds : tuple[np.ndarray, np.ndarray] | None, default=None
+        Lower and upper bounds; a step that would leave them is taken backwards.
+
+    Returns
+    -------
+    Callable[[np.ndarray], np.ndarray]
+        ``jac(p)`` returning the ``(sum(sizes), n_params)`` Jacobian, with the caching residual as ``jac.residual``.
+
     Raises
     ------
     ValueError
@@ -192,6 +209,24 @@ def check_pattern(
     forward-difference Jacobian (``n_params`` more calls) names the
     offending columns. Steps never leave ``bounds``. Declaring more than
     is read is allowed (it only costs groups).
+
+
+    Parameters
+    ----------
+    residual : Callable[[np.ndarray], np.ndarray]
+        Residual of all spectra concatenated.
+    p : np.ndarray
+        Parameter vector at which the pattern is checked.
+    uses : np.ndarray
+        Declared boolean ``(n_spectra, n_params)`` pattern.
+    sizes : Sequence[int]
+        Number of residual rows of each spectrum.
+    rtol : float, default=1e-8
+        Derivative below this fraction of the largest one is not counted as a dependence.
+    directions : int, default=2
+        Number of random step directions tried per check point.
+    bounds : tuple[np.ndarray, np.ndarray] | None, default=None
+        Lower and upper bounds that the steps and the second point stay within.
 
     Raises
     ------

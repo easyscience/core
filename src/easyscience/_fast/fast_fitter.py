@@ -51,7 +51,9 @@ class FastFitter(_FastEngineMixin, Fitter):
     declaration order would silently get its parameters swapped.
     """
 
-    def __init__(self, fit_object, fit_function: Callable, *, parameters: Sequence[Parameter]):
+    def __init__(
+        self, fit_object: object, fit_function: Callable, *, parameters: Sequence[Parameter]
+    ):
         """
         Parameters
         ----------

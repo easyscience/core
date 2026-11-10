@@ -40,8 +40,12 @@ import keyword
 import math
 from collections.abc import Callable
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    import sympy
 
 MAX_LENGTH, MAX_NODES, MAX_CONSTANT, MAX_EXPONENT, MAX_BITS = 1000, 200, 1e6, 64, 1000
 
@@ -77,6 +81,14 @@ def register_function(name: str, function: Callable[..., float]) -> None:
     functions (its dependency map holds descriptors only), so a
     dependent that uses one is only accelerated, never produced, by this
     module.
+
+
+    Parameters
+    ----------
+    name : str
+        Name the expressions use for the function.
+    function : Callable[..., float]
+        The function; called with floats.
 
     Raises
     ------
@@ -357,7 +369,7 @@ def compile_ast_values(expression: str, names: Sequence[str]) -> Callable[..., f
     )  # noqa: S307  # gated tree only
 
 
-def parse_to_sympy(expression: str, mapping: dict):
+def parse_to_sympy(expression: str, mapping: dict) -> sympy.Expr:
     """
     Gate, then parse ``expression`` with no builtins into a SymPy
     expression; each name is replaced by ``mapping[name]``.
@@ -365,6 +377,19 @@ def parse_to_sympy(expression: str, mapping: dict):
     ``mapping`` values are SymPy symbols or whole SymPy expressions, so
     a dependent can be written in terms of the inputs of its inputs
     (this is how a shared ancestor is seen once, not twice).
+
+
+    Parameters
+    ----------
+    expression : str
+        Dependency expression.
+    mapping : dict
+        Name to SymPy symbol or expression.
+
+    Returns
+    -------
+    sympy.Expr
+        The parsed expression.
 
     Raises
     ------
@@ -435,12 +460,20 @@ def compile_variance(expression: str, names: Sequence[str]) -> Callable[..., flo
     (``'a * b + a'``) as one variable, so the shared-operand correlation
     is right. Inputs that came from one fit are correlated with each
     other; their covariance is not available here (``Parameter`` stores
-    none). Needs sympy (fast-spike environment only).
+    none). Needs sympy (fast-spike environment only). The gate's
+    ``UnsafeExpression`` propagates for a refused expression or name.
 
-    Raises
-    ------
-    UnsafeExpression
-        If the gate refuses the expression or a name.
+    Parameters
+    ----------
+    expression : str
+        Dependency expression.
+    names : Sequence[str]
+        The symbols allowed as variables, in the order of the arguments of the result.
+
+    Returns
+    -------
+    Callable[..., float]
+        ``g(*values, *variances)``.
     """
     import sympy
 

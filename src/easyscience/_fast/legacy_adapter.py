@@ -58,6 +58,14 @@ def _plan(free_parameters: list, compile_values: Callable) -> tuple[str | None, 
     reads, and the write-back after convergence runs the full cascade
     (tests compare all of them with a stock fit).
 
+
+    Parameters
+    ----------
+    free_parameters : list
+        The free parameters, each listed once.
+    compile_values : Callable
+        Compiler from (expression, names) to a function of floats.
+
     Returns
     -------
     tuple[str | None, list]

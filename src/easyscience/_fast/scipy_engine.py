@@ -24,6 +24,8 @@ bound (computed from the Jacobian anyway; not validated against lmfit).
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 from scipy.optimize import least_squares
 
@@ -59,20 +61,49 @@ class ScipyLeastSquares(FastLMFit):
 
     def fit(
         self,
-        x,
-        y,
-        weights=None,
-        method=None,
-        tolerance=None,
-        max_evaluations=None,
-        progress_callback=None,
-        minimizer_kwargs=None,
-        engine_kwargs=None,
+        x: np.ndarray,
+        y: np.ndarray,
+        weights: np.ndarray | None = None,
+        method: str | None = None,
+        tolerance: float | None = None,
+        max_evaluations: int | None = None,
+        progress_callback: Callable | None = None,
+        minimizer_kwargs: dict | None = None,
+        engine_kwargs: dict | None = None,
         **kwargs,
     ) -> FitResults:
         """
         Fit the native model; ``tolerance`` maps to ``ftol``,
         ``max_evaluations`` to ``max_nfev``.
+
+
+        Parameters
+        ----------
+        x : np.ndarray
+            Independent values.
+        y : np.ndarray
+            Observed values.
+        weights : np.ndarray | None, default=None
+            Weights of the residual ``(model - y) * weights``; ones if ``None``.
+        method : str | None, default=None
+            ``'leastsq'`` or ``'least_squares'``; anything else is refused.
+        tolerance : float | None, default=None
+            Mapped to ``ftol``.
+        max_evaluations : int | None, default=None
+            Mapped to ``max_nfev``.
+        progress_callback : Callable | None, default=None
+            Not supported; must be ``None``.
+        minimizer_kwargs : dict | None, default=None
+            Extra options for ``scipy.optimize.least_squares``.
+        engine_kwargs : dict | None, default=None
+            Engine options; ``jacobian_blocks=(uses, sizes)`` selects the grouped Jacobian (used on the ``lm`` branch and, with bounds, on ``trf``).
+        **kwargs
+            Must be empty; unknown keywords are refused.
+
+        Returns
+        -------
+        FitResults
+            Result of the fit (``n_evaluations`` counts the solver's residual calls of the last run, not the model calls inside the Jacobian).
 
         Raises
         ------
@@ -84,6 +115,8 @@ class ScipyLeastSquares(FastLMFit):
         TypeError
             If an unknown keyword argument is given (it would otherwise
             be swallowed).
+        ValueError
+            If ``jacobian_blocks`` does not match the parameters or the data (reported as ``FitError``).
         FitError
             If the model or the optimizer fails; parameter values are
             restored.
