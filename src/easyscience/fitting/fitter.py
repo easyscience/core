@@ -280,21 +280,22 @@ class Fitter:
                 x_new, flatten=True
             )  # This should be wrapped.
             self.fit_function = fit_fun_wrap
-            f_res = self._minimizer.fit(
-                x_fit,
-                y_new,
-                weights=weights,
-                tolerance=self._tolerance,
-                max_evaluations=self._max_evaluations,
-                progress_callback=progress_callback,
-                **kwargs,
-            )
+            try:
+                f_res = self._minimizer.fit(
+                    x_fit,
+                    y_new,
+                    weights=weights,
+                    tolerance=self._tolerance,
+                    max_evaluations=self._max_evaluations,
+                    progress_callback=progress_callback,
+                    **kwargs,
+                )
+            finally:
+                # Reset the function, also when the fit fails
+                self.fit_function = fit_fun_org
 
             # Postcompute
-            fit_result = self._post_compute_reshaping(f_res, x, y)
-            # Reset the function
-            self.fit_function = fit_fun_org
-            return fit_result
+            return self._post_compute_reshaping(f_res, x, y)
 
         return inner_fit_callable
 
