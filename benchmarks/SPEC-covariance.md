@@ -31,7 +31,7 @@ A fit gives a covariance matrix of the free parameters. `Parameter` keeps only i
 | Does `Parameter` also remember its covariance with others? | No. It would go stale on any later set. Keep it on `FitResults` only. |
 | What happens to a dependent's variance after the next setter? | Unchanged from today: stock recomputes it from Scipp. Document it. |
 | Several fits touch the same parameters? | The matrix belongs to one fit; `apply_exact_variances` takes it as an argument. |
-| Multi-spectrum fits | One matrix over all free parameters of the joint fit. |
+| Multi-spectrum fits | One matrix over all free parameters of the joint fit. `MultiFitter` returns one `FitResults` per dataset; every one points to the same matrix object, so the names label the joint parameter set, not the dataset's own. |
 | Memory | n^2 floats; 1000 parameters is 8 MB. |
 | Serialization | Not part of `Parameter.to_dict`; `FitResults` is not serialized today. |
 
