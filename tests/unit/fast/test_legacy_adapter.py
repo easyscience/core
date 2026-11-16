@@ -536,4 +536,3 @@ def test_legacy_scipy_falls_back_to_stock_for_uncompilable_dependent():
 def test_legacy_scipy_does_not_cascade_per_evaluation():
     stock, fast = _update_calls(Fitter, chain=True), _update_calls(LegacyScipyFitter, chain=True)
     assert fast * 3 < stock, (stock, fast)
-

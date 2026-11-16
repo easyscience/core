@@ -529,5 +529,3 @@ def test_multi_dataset_with_dependents_equals_fast_lmfit():
     np.testing.assert_allclose(
         [q.value for q in b.native_parameters], [q.value for q in a.native_parameters], rtol=1e-3
     )
-
-

@@ -46,8 +46,8 @@ class ScipyLeastSquares(FastLMFit):
     bounds (then it is also a stationary point of the bounded problem);
     otherwise, or with fewer points than parameters, ``trf`` with bounds
     runs from the start values. For a problem with several minima the
-    ``lm`` path can end in a different one than lmfit's bound-transformed
-    path.
+    ``lm`` path can end in a different one than lmfit's
+    bound-transformed path.
     """
 
     on_method = (
@@ -79,9 +79,11 @@ class ScipyLeastSquares(FastLMFit):
         y : np.ndarray
             Observed values.
         weights : np.ndarray | None, default=None
-            Weights of the residual ``(model - y) * weights``; ones if ``None``.
+            Weights of the residual ``(model - y) * weights``; ones if
+            ``None``.
         method : str | None, default=None
-            ``'leastsq'`` or ``'least_squares'``; anything else is refused.
+            ``'leastsq'`` or ``'least_squares'``; anything else is
+            refused.
         tolerance : float | None, default=None
             Mapped to ``ftol``.
         max_evaluations : int | None, default=None
@@ -91,14 +93,18 @@ class ScipyLeastSquares(FastLMFit):
         minimizer_kwargs : dict | None, default=None
             Extra options for ``scipy.optimize.least_squares``.
         engine_kwargs : dict | None, default=None
-            Engine options; ``jacobian_blocks=(uses, sizes)`` selects the grouped Jacobian (used on the ``lm`` branch and, with bounds, on ``trf``).
+            Engine options; ``jacobian_blocks=(uses, sizes)`` selects
+            the grouped Jacobian (used on the ``lm`` branch and, with
+            bounds, on ``trf``).
         **kwargs
             Must be empty; unknown keywords are refused.
 
         Returns
         -------
         FitResults
-            Result of the fit (``n_evaluations`` counts the solver's residual calls of the last run, not the model calls inside the Jacobian).
+            Result of the fit (``n_evaluations`` counts the solver's
+            residual calls of the last run, not the model calls inside
+            the Jacobian).
 
         Raises
         ------
@@ -111,7 +117,8 @@ class ScipyLeastSquares(FastLMFit):
             If an unknown keyword argument is given (it would otherwise
             be swallowed).
         ValueError
-            If ``jacobian_blocks`` does not match the parameters or the data (reported as ``FitError``).
+            If ``jacobian_blocks`` does not match the parameters or the
+            data (reported as ``FitError``).
         FitError
             If the model or the optimizer fails; parameter values are
             restored.
@@ -247,8 +254,9 @@ class ScipyLeastSquares(FastLMFit):
         Raises
         ------
         ValueError
-            If the blocks do not match the parameters or the data, or the
-            declared pattern misses a dependence (from ``check_pattern``).
+            If the blocks do not match the parameters or the data, or
+            the declared pattern misses a dependence (from
+            ``check_pattern``).
         """
         array = self._array
         uses, sizes = np.asarray(blocks[0], dtype=bool), list(blocks[1])
@@ -292,7 +300,8 @@ class ScipyLeastSquares(FastLMFit):
         extra : dict
             Further keyword arguments for ``least_squares``.
         jacobians : tuple | None
-            ``(lm_jacobian, trf_jacobian)`` or ``None`` for finite differences.
+            ``(lm_jacobian, trf_jacobian)`` or ``None`` for finite
+            differences.
 
         Returns
         -------

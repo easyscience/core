@@ -64,7 +64,8 @@ class FastLMFit(LMFit):
         Raises
         ------
         ValueError
-            If ``parameters`` is not exactly the free parameters of the fit object.
+            If ``parameters`` is not exactly the free parameters of the
+            fit object.
 
         Returns
         -------

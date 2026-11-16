@@ -106,18 +106,22 @@ def make_jacobian(
     Parameters
     ----------
     residual : Callable[[np.ndarray], np.ndarray]
-        Residual of all spectra concatenated, as a function of the parameter vector.
+        Residual of all spectra concatenated, as a function of the
+        parameter vector.
     uses : np.ndarray
-        Boolean ``(n_spectra, n_params)``; ``uses[i, j]`` is true when spectrum ``i`` reads parameter ``j``.
+        Boolean ``(n_spectra, n_params)``; ``uses[i, j]`` is true when
+        spectrum ``i`` reads parameter ``j``.
     sizes : Sequence[int]
         Number of residual rows of each spectrum.
     bounds : tuple[np.ndarray, np.ndarray] | None, default=None
-        Lower and upper bounds; a step that would leave them is taken backwards.
+        Lower and upper bounds; a step that would leave them is taken
+        backwards.
 
     Returns
     -------
     Callable[[np.ndarray], np.ndarray]
-        ``jac(p)`` returning the ``(sum(sizes), n_params)`` Jacobian, with the caching residual as ``jac.residual``.
+        ``jac(p)`` returning the ``(sum(sizes), n_params)`` Jacobian,
+        with the caching residual as ``jac.residual``.
 
     Raises
     ------
@@ -221,11 +225,13 @@ def check_pattern(
     sizes : Sequence[int]
         Number of residual rows of each spectrum.
     rtol : float, default=1e-8
-        Derivative below this fraction of the largest one is not counted as a dependence.
+        Derivative below this fraction of the largest one is not counted
+        as a dependence.
     directions : int, default=2
         Number of random step directions tried per check point.
     bounds : tuple[np.ndarray, np.ndarray] | None, default=None
-        Lower and upper bounds that the steps and the second point stay within.
+        Lower and upper bounds that the steps and the second point stay
+        within.
 
     Raises
     ------
@@ -237,8 +243,8 @@ def check_pattern(
 
     Notes
     -----
-    Limitations: a dependence that vanishes at both points is not seen; a
-    cross-term below about 0.5 % of the change of its spectrum
+    Limitations: a dependence that vanishes at both points is not seen;
+    a cross-term below about 0.5 % of the change of its spectrum
     (``_CHECK_TOLERANCE``) or below ``rtol`` of the largest derivative
     is not seen.
     """

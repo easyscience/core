@@ -348,28 +348,70 @@ WPs consume `ParameterArray`.
 
 ## Latest state of the `fast` branch (2026-11-10)
 
-This section replaces the per-package entries that used to follow here. Earlier entries above are the working log and keep their original package labels (WP0 to WP7). For the overview in plain terms see `WP6-overview.md`.
+This section replaces the per-package entries that used to follow here.
+Earlier entries above are the working log and keep their original
+package labels (WP0 to WP7). For the overview in plain terms see
+`WP6-overview.md`.
 
 **What was done after the first six packages**
-- The scipy engine with the grouped Jacobian was added. A reviewer found that unsupported minimizer methods and unknown keyword arguments were silently ignored, that a fit with as many points as parameters returned no errors, and that a non-linear loss on a bounded problem crashed. All three are fixed. One claim in that review was wrong: lmfit does not return `None` errors at a bound. Both engines return finite values there (3.147 for lmfit, 0.144 for scipy on the same fit), and the module docstring says they are not validated against each other. My own test found a fourth problem: a model returning NaN gave `success=True` with `chi2=nan`. That now raises `FitError` and restores the parameters.
-- `Fitter.fit` now restores its function when a fit fails. The test failed before the fix.
-- `evaluate()` on the compiled-dependents engine rebuilds its plan on each call, so a bound changed after the first call is honoured. A probe showed the difference from stock before the fix. The committed test passes, but I did not run it against the unfixed code.
-- Smaller fixes: a `tolerance` that disagrees with `minimizer_kwargs['ftol']` is refused, the variance cache is capped at 256 entries, `Integer`, `Float` and `Rational` are refused as dependency names, and the `fast = ['sympy']` extra was added to `pyproject.toml`.
-- `pixi run fix` was run in the reference checkout by the owner. Its 71 changed files were split into four commits (formatting of Python files, of result JSON, of docs, and the ledger). All 25 JSON files load to identical content.
-- `pixi run check` on `fast`: all 8 hooks pass (`ce526da`). The first run failed the lint, format, docstring and prettier hooks, and I fixed each. Prettier needed `node_modules` from the reference checkout, linked in temporarily.
 
-**Measured numbers** (this laptop, AC power, `performance` governor, one pinned CPU, 15 fits per side, one run per cell)
+- The scipy engine with the grouped Jacobian was added. A reviewer found
+  that unsupported minimizer methods and unknown keyword arguments were
+  silently ignored, that a fit with as many points as parameters
+  returned no errors, and that a non-linear loss on a bounded problem
+  crashed. All three are fixed. One claim in that review was wrong:
+  lmfit does not return `None` errors at a bound. Both engines return
+  finite values there (3.147 for lmfit, 0.144 for scipy on the same
+  fit), and the module docstring says they are not validated against
+  each other. My own test found a fourth problem: a model returning NaN
+  gave `success=True` with `chi2=nan`. That now raises `FitError` and
+  restores the parameters.
+- `Fitter.fit` now restores its function when a fit fails. The test
+  failed before the fix.
+- `evaluate()` on the compiled-dependents engine rebuilds its plan on
+  each call, so a bound changed after the first call is honoured. A
+  probe showed the difference from stock before the fix. The committed
+  test passes, but I did not run it against the unfixed code.
+- Smaller fixes: a `tolerance` that disagrees with
+  `minimizer_kwargs['ftol']` is refused, the variance cache is capped at
+  256 entries, `Integer`, `Float` and `Rational` are refused as
+  dependency names, and the `fast = ['sympy']` extra was added to
+  `pyproject.toml`.
+- `pixi run fix` was run in the reference checkout by the owner. Its 71
+  changed files were split into four commits (formatting of Python
+  files, of result JSON, of docs, and the ledger). All 25 JSON files
+  load to identical content.
+- `pixi run check` on `fast`: all 8 hooks pass (`ce526da`). The first
+  run failed the lint, format, docstring and prettier hooks, and I fixed
+  each. Prettier needed `node_modules` from the reference checkout,
+  linked in temporarily.
+
+**Measured numbers** (this laptop, AC power, `performance` governor, one
+pinned CPU, 15 fits per side, one run per cell)
+
 - Control, `develop` against `develop`: 0.978x, 0.990x, 0.993x.
-- Model written as `f(x, p)` with everything on: 5.15x, 8.45x, 6.60x on qens-10, qens-40, qens-qtb-40.
+- Model written as `f(x, p)` with everything on: 5.15x, 8.45x, 6.60x on
+  qens-10, qens-40, qens-qtb-40.
 - Existing model, unchanged, with everything on: 3.22x, 2.87x, 3.10x.
-- The scipy engine over the native lmfit path: 1.23x, 1.86x, 1.74x. The aim was 1.1x, 2.0x, 1.7x, so qens-40 falls 7 % short. An earlier run gave 1.99x.
-- asteval calls per qens-10 fit: 300 on stock, 40 on `fast`. All 40 happen when fitted values are written back.
+- The scipy engine over the native lmfit path: 1.23x, 1.86x, 1.74x. The
+  aim was 1.1x, 2.0x, 1.7x, so qens-40 falls 7 % short. An earlier run
+  gave 1.99x.
+- asteval calls per qens-10 fit: 300 on stock, 40 on `fast`. All 40
+  happen when fitted values are written back.
 - Equality check against `develop`: all runs passed.
 
 **Not done**
-- The qens-10 fits of existing models vary a lot between runs, and I did not find out why.
-- The numbers have not been repeated on the machine used for final benchmarks.
-- Dependent variances still ignore the covariance between fitted parameters, in stock and in `fast`.
-- Tests I did not add: a model that fails halfway through a multi-fitter run.
-- Differences from stock that are intended: the variance of a diamond dependency (`49·var(m)` against stock `37·var(m)`) and the exact variance not surviving the next setter.
-- Branches are named `fast-wp<N>-...` rather than `fast/wp<N>-...`, and `DESIGN-fast.md` omits some dependency edges between packages.
+
+- The qens-10 fits of existing models vary a lot between runs, and I did
+  not find out why.
+- The numbers have not been repeated on the machine used for final
+  benchmarks.
+- Dependent variances still ignore the covariance between fitted
+  parameters, in stock and in `fast`.
+- Tests I did not add: a model that fails halfway through a multi-fitter
+  run.
+- Differences from stock that are intended: the variance of a diamond
+  dependency (`49·var(m)` against stock `37·var(m)`) and the exact
+  variance not surviving the next setter.
+- Branches are named `fast-wp<N>-...` rather than `fast/wp<N>-...`, and
+  `DESIGN-fast.md` omits some dependency edges between packages.

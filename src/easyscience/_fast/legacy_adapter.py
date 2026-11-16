@@ -88,8 +88,8 @@ def _plan(free_parameters: list, compile_values: Callable) -> tuple[str | None, 
     vector that starts as the free values and grows by one entry per
     dependent. Only the value of a dependent is written inside the loop;
     its variance, bounds and unit are outputs that the residual never
-    reads, and the write-back after convergence runs the full cascade, so the result
-    matches a stock fit.
+    reads, and the write-back after convergence runs the full cascade,
+    so the result matches a stock fit.
 
 
     Parameters

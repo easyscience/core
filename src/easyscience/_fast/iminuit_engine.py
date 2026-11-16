@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 
 from easyscience import global_object
@@ -44,15 +46,15 @@ class IminuitLeastSquares(FastLMFit):
 
     def fit(
         self,
-        x,
-        y,
-        weights=None,
-        method=None,
-        tolerance=None,
-        max_evaluations=None,
-        progress_callback=None,
-        minimizer_kwargs=None,
-        engine_kwargs=None,
+        x: np.ndarray,
+        y: np.ndarray,
+        weights: np.ndarray | None = None,
+        method: str | None = None,
+        tolerance: float | None = None,
+        max_evaluations: int | None = None,
+        progress_callback: Callable | None = None,
+        minimizer_kwargs: dict | None = None,
+        engine_kwargs: dict | None = None,
         **kwargs,
     ) -> FitResults:
         """
@@ -60,11 +62,41 @@ class IminuitLeastSquares(FastLMFit):
         EDM criterion, not lmfit's ``ftol``), ``max_evaluations`` to
         ``ncall``.
 
+        Parameters
+        ----------
+        x : np.ndarray
+            Independent values.
+        y : np.ndarray
+            Observed values.
+        weights : np.ndarray | None, default=None
+            Weights of the residual ``(model - y) * weights``.
+        method : str | None, default=None
+            Accepted for interface compatibility.
+        tolerance : float | None, default=None
+            Mapped to Minuit's ``tol``.
+        max_evaluations : int | None, default=None
+            Mapped to ``ncall``.
+        progress_callback : Callable | None, default=None
+            Not supported; must be ``None``.
+        minimizer_kwargs : dict | None, default=None
+            Extra options for Minuit's ``migrad``.
+        engine_kwargs : dict | None, default=None
+            Engine options; only ``jacobian`` is supported.
+        **kwargs
+            Accepted for interface compatibility.
+
+        Returns
+        -------
+        FitResults
+            Result of the fit.
+
         Raises
         ------
         NotImplementedError
             If a ``progress_callback`` is given (not supported by this
             engine).
+        ValueError
+            If ``engine_kwargs`` contains a key other than ``jacobian``.
         FitError
             If the model or the optimizer fails; parameter values are
             restored.

@@ -13,8 +13,8 @@ parses an expression with ``ast`` and accepts only numeric constants,
 functions registered with ``register_function``. Everything else
 (attributes, subscripts, lambdas, comprehensions, f-strings, boolean
 operators outside a conditional test, names starting with an underscore,
-unknown names, keyword or starred arguments) raises ``UnsafeExpression``,
-and the caller falls back to the stock evaluation.
+unknown names, keyword or starred arguments) raises
+``UnsafeExpression``, and the caller falls back to the stock evaluation.
 
 Two compilers work on the gated tree. ``compile_ast_values`` compiles it
 directly and needs no extra package. ``compile_sympy_values`` translates
@@ -363,7 +363,8 @@ def compile_ast_values(expression: str, names: Sequence[str]) -> Callable[..., f
 
 def parse_to_sympy(expression: str, mapping: dict) -> sympy.Expr:
     """
-    Gate, then translate the gated tree into a SymPy expression; each name is replaced by ``mapping[name]``.
+    Gate, then translate the gated tree into a SymPy expression; each
+    name is replaced by ``mapping[name]``.
 
     ``mapping`` values are SymPy symbols or whole SymPy expressions, so
     a dependent can be written in terms of the inputs of its inputs
@@ -446,8 +447,8 @@ def parse_to_sympy(expression: str, mapping: dict) -> sympy.Expr:
 
 def compile_sympy_values(expression: str, names: Sequence[str]) -> Callable[..., float]:
     """
-    Gate, translate the gated tree to SymPy and ``lambdify`` to
-    NumPy; same signature as ``compile_ast_values``.
+    Gate, translate the gated tree to SymPy and ``lambdify`` to NumPy;
+    same signature as ``compile_ast_values``.
     """
     import sympy
 
@@ -477,7 +478,8 @@ def compile_variance(expression: str, names: Sequence[str]) -> Callable[..., flo
     expression : str
         Dependency expression.
     names : Sequence[str]
-        The symbols allowed as variables, in the order of the arguments of the result.
+        The symbols allowed as variables, in the order of the arguments
+        of the result.
 
     Returns
     -------
