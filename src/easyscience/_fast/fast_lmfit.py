@@ -10,6 +10,7 @@ import numpy as np
 
 from easyscience._fast.parameter_array import ParameterArray
 from easyscience.fitting.engine_base import PARAMETER_PREFIX
+from easyscience.fitting.minimizers import Minimizers
 from easyscience.fitting.minimizers.minimizer_lmfit import LMFit
 from easyscience.variable import Parameter
 
@@ -32,11 +33,21 @@ class FastLMFit(LMFit):
     """
 
     def __init__(
-        self, obj, fit_function, minimizer_enum=None, parameters: Sequence[Parameter] | None = None
+        self,
+        obj: object,
+        fit_function: Callable,
+        minimizer_enum: Minimizers | None = None,
+        parameters: Sequence[Parameter] | None = None,
     ):
         """
         Parameters
         ----------
+        obj : object
+            Object holding the ``Parameter`` instances.
+        fit_function : Callable
+            Native model ``f(x, p)``.
+        minimizer_enum : Minimizers | None, default=None
+            lmfit method; the default of ``LMFit`` if ``None``.
         parameters : Sequence[Parameter] | None, default=None
             Order of ``p``; must be exactly the free parameters.
             ``get_free_parameters()`` order if ``None``.
@@ -48,6 +59,12 @@ class FastLMFit(LMFit):
         """
         Snapshot the free ``Parameter`` objects into a
         ``ParameterArray`` and wrap the native model.
+
+
+        Raises
+        ------
+        ValueError
+            If ``parameters`` is not exactly the free parameters of the fit object.
 
         Returns
         -------
@@ -82,6 +99,7 @@ class FastLMFit(LMFit):
         )
         argument_names = [PARAMETER_PREFIX + str(key) for key in self._cached_pars]
         view = array.values
+        view.flags.writeable = False  # a model that writes to p would silently change what lmfit believes it evaluated
         n = len(argument_names)
         self._array = array  # kept for engines that drive the vector directly (scipy_engine)
 

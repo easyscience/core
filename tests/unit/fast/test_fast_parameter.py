@@ -139,14 +139,11 @@ def _operand_state_after_failed_addition():
     return milli.unit, milli._scalar.value, milli.min, milli.max, metre.unit
 
 
-def test_stock_leaves_the_operand_in_the_wrong_unit_after_a_failed_operation():
-    """B1 of the audit, injected failure (no natural failure was found): documents the stock behaviour this patch exists for."""
+def test_stock_restores_the_operand_after_a_failed_operation():
+    """B1 of the audit, injected failure: ``Parameter`` now restores the operand units itself."""
     unit, value, low, high, own = _operand_state_after_failed_addition()
-    assert (unit, value) == (
-        'm',
-        3.0,
-    )  # converted to metres and never converted back: 3000 mm silently became 3 m
-    assert own == 'm'
+    assert (unit, own) == ('mm', 'm')
+    assert (value, low, high) == pytest.approx((3000.0, 0.0, 10000.0))
 
 
 def test_patch_restores_both_operands_after_a_failed_operation():

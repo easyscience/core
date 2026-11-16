@@ -20,6 +20,18 @@ from .descriptor_number import DescriptorNumber
 from .descriptor_number import notify_observers
 
 
+def _bound_quotient(numerator: float, denominator: float) -> float:
+    """
+    Quotient of two interval bounds.
+
+    ``inf / inf`` takes the sign of the limit instead of NaN, which
+    widens the interval and never narrows it.
+    """
+    if np.isinf(numerator) and np.isinf(denominator):
+        return float(np.sign(numerator) * np.sign(denominator) * np.inf)
+    return numerator / denominator
+
+
 class Parameter(DescriptorNumber):
     """
     A Parameter is a DescriptorNumber which can be used in fitting.
@@ -982,18 +994,20 @@ class Parameter(DescriptorNumber):
                     raise UnitError(
                         f'Values with units {self.unit} and {other.unit} cannot be added'
                     ) from None
-                new_full_value = self.full_value + other.full_value
-                min_value = (
-                    self.min + other.min
-                    if isinstance(other, Parameter)
-                    else self.min + other.value
-                )
-                max_value = (
-                    self.max + other.max
-                    if isinstance(other, Parameter)
-                    else self.max + other.value
-                )
-                other._convert_unit(original_unit)
+                try:
+                    new_full_value = self.full_value + other.full_value
+                    min_value = (
+                        self.min + other.min
+                        if isinstance(other, Parameter)
+                        else self.min + other.value
+                    )
+                    max_value = (
+                        self.max + other.max
+                        if isinstance(other, Parameter)
+                        else self.max + other.value
+                    )
+                finally:
+                    other._convert_unit(original_unit)
             else:
                 new_full_value = self.full_value + other.full_value
                 min_value = (
@@ -1028,10 +1042,12 @@ class Parameter(DescriptorNumber):
                     raise UnitError(
                         f'Values with units {other.unit} and {self.unit} cannot be added'
                     ) from None
-                new_full_value = self.full_value + other.full_value
-                min_value = self.min + other.value
-                max_value = self.max + other.value
-                self._convert_unit(original_unit)
+                try:
+                    new_full_value = self.full_value + other.full_value
+                    min_value = self.min + other.value
+                    max_value = self.max + other.value
+                finally:
+                    self._convert_unit(original_unit)
             else:
                 new_full_value = self.full_value + other.full_value
                 min_value = self.min + other.value
@@ -1058,14 +1074,16 @@ class Parameter(DescriptorNumber):
                     raise UnitError(
                         f'Values with units {self.unit} and {other.unit} cannot be subtracted'
                     ) from None
-                new_full_value = self.full_value - other.full_value
-                if isinstance(other, Parameter):
-                    min_value = self.min - other.max if other.max != np.inf else -np.inf
-                    max_value = self.max - other.min if other.min != -np.inf else np.inf
-                else:
-                    min_value = self.min - other.value
-                    max_value = self.max - other.value
-                other._convert_unit(original_unit)
+                try:
+                    new_full_value = self.full_value - other.full_value
+                    if isinstance(other, Parameter):
+                        min_value = self.min - other.max if other.max != np.inf else -np.inf
+                        max_value = self.max - other.min if other.min != -np.inf else np.inf
+                    else:
+                        min_value = self.min - other.value
+                        max_value = self.max - other.value
+                finally:
+                    other._convert_unit(original_unit)
             else:
                 new_full_value = self.full_value - other.full_value
                 if isinstance(other, Parameter):
@@ -1096,10 +1114,12 @@ class Parameter(DescriptorNumber):
                     raise UnitError(
                         f'Values with units {other.unit} and {self.unit} cannot be subtracted'
                     ) from None
-                new_full_value = other.full_value - self.full_value
-                min_value = other.value - self.max
-                max_value = other.value - self.min
-                self._convert_unit(original_unit)
+                try:
+                    new_full_value = other.full_value - self.full_value
+                    min_value = other.value - self.max
+                    max_value = other.value - self.min
+                finally:
+                    self._convert_unit(original_unit)
             else:
                 new_full_value = other.full_value - self.full_value
                 min_value = other.value - self.max
@@ -1195,10 +1215,10 @@ class Parameter(DescriptorNumber):
                         combinations = [self.max / other.min, np.inf]
                 else:
                     combinations = [
-                        self.min / other.min,
-                        self.max / other.max,
-                        self.min / other.max,
-                        self.max / other.min,
+                        _bound_quotient(self.min, other.min),
+                        _bound_quotient(self.max, other.max),
+                        _bound_quotient(self.min, other.max),
+                        _bound_quotient(self.max, other.min),
                     ]
             else:
                 combinations = [self.min / other.value, self.max / other.value]

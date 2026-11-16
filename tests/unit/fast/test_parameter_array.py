@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 EasyScience contributors <https://github.com/easyscience>
+# SPDX-License-Identifier: BSD-3-Clause
+
 import numpy as np
 import pytest
 
@@ -271,3 +274,32 @@ def test_in_place_scipp_operator_on_full_value_bypasses_bounds():
 
     fv += sc.scalar(100.0, unit='m')
     assert a.values.max() > 10.0
+
+
+def test_from_dict_round_trip_while_the_original_is_alive():
+    a = ParameterArray([1.0, 2.0], min=0.0, max=5.0)
+    b = ParameterArray.from_dict(a.to_dict())
+    assert b.unique_name != a.unique_name
+    np.testing.assert_array_equal(b.values, a.values)
+    np.testing.assert_array_equal(b.maxs, a.maxs)
+
+
+@pytest.mark.parametrize('bad', [[1e9], [-1.0], [np.nan]])
+def test_value_setter_refuses_values_outside_the_bounds_and_nan(bad):
+    p = ParameterArray([1.0], min=0.0, max=2.0)
+    with pytest.raises(ValueError):
+        p.value = bad
+    assert p.values[0] == 1.0
+
+
+def test_value_setter_accepts_values_inside_the_bounds():
+    p = ParameterArray([1.0], min=0.0, max=2.0)
+    p.value = [1.5]
+    assert p.values[0] == 1.5
+
+
+@pytest.mark.parametrize('name', ['mins', 'maxs', 'free'])
+def test_bounds_and_free_mask_cannot_be_written_through_the_properties(name):
+    p = ParameterArray([1.0], min=0.0, max=2.0)
+    with pytest.raises(ValueError, match='read-only'):
+        getattr(p, name)[0] = 1

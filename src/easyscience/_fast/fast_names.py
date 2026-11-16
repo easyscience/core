@@ -5,27 +5,22 @@
 Constant-time unique-name generation with the same results as
 ``_GlobalObject.generate_unique_name``.
 
-The stock method lists every registered name for each new object (O(live
-objects): 421 us for ``Parameter(0.0)`` at 1000 live objects against 25
-us at 2, ``benchmarks/RESULTS.md``). Its rule is
-``prefix_{max live number + 1}``, so numbers freed by garbage collection
-are reused. ``FastObjectRegistry`` reproduces that exactly without
-scanning: every name enters through ``add``, which records it in a
-per-prefix max-heap; the maximum *live* number is found by discarding
+The stock method lists every registered name for each new object, so
+creating a parameter gets slower with the number of live objects. Its
+rule is ``prefix_{max live number + 1}``, so numbers freed by garbage
+collection are reused. ``FastObjectRegistry`` reproduces that exactly
+without scanning: every name enters through ``add``, which records it in
+a per-prefix max-heap; the maximum *live* number is found by discarding
 heap entries whose name is no longer registered.
 
 ``install_fast_names`` swaps the registry and the generator on the
-shared singleton so an A/B run can switch it on per process;
-``uninstall_fast_names`` restores both. The production form is the same
-logic inside ``global_object/``.
+shared singleton; ``uninstall_fast_names`` restores both.
 
-Shortcut: stock strips *every* ``prefix_`` occurrence in a name before
+Limitation: stock strips *every* ``prefix_`` occurrence in a name before
 testing for digits, so ``'A_A_3'`` counts for prefix ``'A'`` there but
 not here (it counts for prefix ``'A_A'``). Such names are not produced
 by the library itself.
 """
-
-from __future__ import annotations
 
 import heapq
 
@@ -56,8 +51,10 @@ class FastObjectRegistry(ObjectRegistry):
 
     def _record(self, name: str) -> None:
         prefix, _, tail = name.rpartition('_')
-        if prefix and tail.isdecimal():
-            heapq.heappush(self._heaps.setdefault(prefix, []), (-int(tail), name))
+        if prefix:  # a non-numeric tail counts as 0, like stock: any live ``prefix_...`` name makes the next one at least ``prefix_1``
+            heapq.heappush(
+                self._heaps.setdefault(prefix, []), (-int(tail) if tail.isdecimal() else 0, name)
+            )
 
     def next_name(self, prefix: str) -> str:
         """

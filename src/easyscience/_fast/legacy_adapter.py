@@ -2,23 +2,24 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """
-Fast writes for *legacy* models, i.e. ``f(x)`` that read
+Faster fitting for existing models, i.e. models ``f(x)`` that read
 ``Parameter.value`` (the unchanged ``Fitter`` contract).
 
-Why the public setter is bypassed (decision recorded 2026-11-08):
-``Parameter.value = v`` type-checks, clamps and then calls
-``_notify_observers()``; measured at 1.3-1.7 us per write against
-0.23-0.28 us for ``_scalar.value = v`` (``RESULTS.md``,
-micro-benchmarks). It is safe to skip exactly when (a) nothing observes
-the parameter except dependents that are recomputed in the loop, and (b)
-the value is already clamped. ``_plan`` checks (a) at fit time and a
-vectorised ``ParameterArray.set_values`` guarantees (b). When (a) fails
-the stock engine runs unchanged and one line is logged. After
-convergence the stock write-back goes through the public setter.
+``Parameter.value = v`` type-checks, clamps and notifies all observers.
+Inside a fit this is skipped when it is provably safe: nothing observes
+the free parameters except dependent parameters that are recomputed
+directly from compiled expressions, and the values are already clamped
+to their bounds by ``ParameterArray.set_values``. Whether this holds is
+decided once per fit by ``_plan``. When it does not, the stock engine
+runs unchanged and one warning is logged. After convergence the stock
+write-back goes through the public setters, so values, errors and the
+bounds and variances of dependents end up as after a stock fit.
 """
 
 from __future__ import annotations
 
+import ast
+from collections import Counter
 from collections.abc import Callable
 
 import numpy as np
@@ -35,7 +36,38 @@ from easyscience.fitting.minimizers import Minimizers
 from easyscience.fitting.minimizers.factory import factory
 from easyscience.fitting.minimizers.minimizer_lmfit import LMFit
 from easyscience.fitting.multi_fitter import MultiFitter
+from easyscience.variable import DescriptorNumber
 from easyscience.variable import Parameter
+
+
+def _downstream(free_parameters: list) -> tuple[dict, list]:
+    """
+    Every dependent reachable from ``free_parameters``, also through
+    other dependents.
+
+    Parameters
+    ----------
+    free_parameters : list
+        The free parameters.
+
+    Returns
+    -------
+    tuple[dict, list]
+        The dependents by unique name, and the observers that are not
+        dependent ``Parameter`` objects (they are not followed further).
+    """
+    found, offenders = {}, []
+    queue = [o for p in free_parameters for o in p._observers]
+    while queue:
+        observer = queue.pop()
+        if observer.unique_name in found:
+            continue
+        if not isinstance(observer, Parameter) or observer.independent:
+            offenders.append(observer)
+            continue
+        found[observer.unique_name] = observer
+        queue.extend(observer._observers)
+    return found, offenders
 
 
 def _plan(free_parameters: list, compile_values: Callable) -> tuple[str | None, list]:
@@ -56,8 +88,16 @@ def _plan(free_parameters: list, compile_values: Callable) -> tuple[str | None, 
     vector that starts as the free values and grows by one entry per
     dependent. Only the value of a dependent is written inside the loop;
     its variance, bounds and unit are outputs that the residual never
-    reads, and the write-back after convergence runs the full cascade
-    (tests compare all of them with a stock fit).
+    reads, and the write-back after convergence runs the full cascade, so the result
+    matches a stock fit.
+
+
+    Parameters
+    ----------
+    free_parameters : list
+        The free parameters, each listed once.
+    compile_values : Callable
+        Compiler from (expression, names) to a function of floats.
 
     Returns
     -------
@@ -67,15 +107,9 @@ def _plan(free_parameters: list, compile_values: Callable) -> tuple[str | None, 
     index = {p.unique_name: i for i, p in enumerate(free_parameters)}
     if any(not p.independent for p in free_parameters):
         return 'a free parameter is itself a dependent parameter', []
-    downstream, queue = {}, [o for p in free_parameters for o in p._observers]
-    while queue:  # every dependent reachable from a free parameter
-        observer = queue.pop()
-        if observer.unique_name in downstream:
-            continue
-        if not isinstance(observer, Parameter) or observer.independent:
-            return f'{observer.unique_name}: observer is not a dependent Parameter', []
-        downstream[observer.unique_name] = observer
-        queue.extend(observer._observers)
+    downstream, offenders = _downstream(free_parameters)
+    if offenders:
+        return f'{offenders[0].unique_name}: observer is not a dependent Parameter', []
     plan, slots, pending = [], dict(index), dict(downstream)
     while pending:  # topological order: take dependents whose in-loop inputs are all placed
         ready = [
@@ -92,7 +126,12 @@ def _plan(free_parameters: list, compile_values: Callable) -> tuple[str | None, 
             slots[dependent.unique_name] = len(slots)
             plan.append(entry)
             del pending[dependent.unique_name]
-    reason = _verify(plan, [float(p.value) for p in free_parameters], list(downstream.values()))
+    try:
+        reason = _verify(
+            plan, [float(p.value) for p in free_parameters], list(downstream.values())
+        )
+    except Exception as error:  # noqa: BLE001  # stock gives inf/nan where Python raises; any failure here means: use the stock engine
+        reason = f'compiled values fail at the current point ({error!r})'
     return (reason, []) if reason else (None, plan)
 
 
@@ -114,7 +153,7 @@ def _compile_dependent(dependent, slots: dict, in_loop: set, compile_values: Cal
             constants.append(float(source.value))
     try:
         function = compile_values(dependent._clean_dependency_string, loop_names + const_names)
-    except UnsafeExpression as error:
+    except Exception as error:  # noqa: BLE001  # UnsafeExpression, or a compiler failing: either way the stock engine decides
         return f'expression not compilable ({error})', None
     return None, (dependent._scalar, function, loop_slots, constants)
 
@@ -134,6 +173,7 @@ def _verify(plan: list, free_values: list, dependents: list) -> str | None:
     return None
 
 
+_MAX_VARIANCE_FUNCTIONS = 256
 _VARIANCE_FUNCTIONS: dict = {}  # canonical expression shape -> compiled g; QENS-like fits repeat one shape for every Q
 
 
@@ -146,7 +186,11 @@ def _exact_variance_function(canonical, variable: tuple):
 
     key = (sympy.srepr(canonical), variable)
     if key not in _VARIANCE_FUNCTIONS:
-        symbols = [sympy.Symbol(f'x{i}') for i in range(len(variable))]
+        if (
+            len(_VARIANCE_FUNCTIONS) >= _MAX_VARIANCE_FUNCTIONS
+        ):  # a long session with many distinct models must not grow without limit
+            _VARIANCE_FUNCTIONS.clear()
+        symbols = [sympy.Symbol(f'x{i}', real=True) for i in range(len(variable))]
         variances = [sympy.Symbol(f'v{i}') for i in range(len(variable))]
         total = sum(
             (
@@ -158,6 +202,68 @@ def _exact_variance_function(canonical, variable: tuple):
         )
         _VARIANCE_FUNCTIONS[key] = sympy.lambdify(symbols + variances, total, modules='numpy')
     return _VARIANCE_FUNCTIONS[key]
+
+
+def _ancestor_uses(parameter: DescriptorNumber, memo: dict) -> dict | None:
+    """
+    How many times each independent ancestor enters ``parameter``,
+    counted over all paths.
+
+    Parameters
+    ----------
+    parameter : DescriptorNumber
+        A ``Parameter`` or a constant ``DescriptorNumber``.
+    memo : dict
+        Results by unique name, filled in.
+
+    Returns
+    -------
+    dict | None
+        Unique name of an ancestor to its number of uses, or ``None`` if
+        an expression cannot be parsed.
+    """
+    if getattr(parameter, 'independent', True):
+        return {parameter.unique_name: 1}
+    name = parameter.unique_name
+    if name not in memo:
+        memo[name] = None
+        try:
+            tree = ast.parse(parameter._clean_dependency_string, mode='eval')
+        except SyntaxError:
+            return None
+        written = Counter(n.id for n in ast.walk(tree) if isinstance(n, ast.Name))
+        total: Counter = Counter()
+        for key, source in parameter._dependency_map.items():
+            inner = _ancestor_uses(source, memo)
+            if inner is None:
+                return None
+            for ancestor, count in inner.items():
+                total[ancestor] += written[key] * count
+        memo[name] = dict(total)
+    return memo[name]
+
+
+def _repeated_ancestor(parameter: Parameter, memo: dict) -> bool | None:
+    """
+    Whether an independent ancestor enters ``parameter`` more than once
+    (a diamond or a repeated name), which is when Scipp's independence
+    assumption gives a wrong variance.
+
+    Parameters
+    ----------
+    parameter : Parameter
+        A dependent ``Parameter``.
+    memo : dict
+        Shared cache, see ``_ancestor_uses``.
+
+    Returns
+    -------
+    bool | None
+        ``None`` if this cannot be decided (treated as "yes" by callers
+        that compare with ``is not False``).
+    """
+    uses = _ancestor_uses(parameter, memo)
+    return None if uses is None else any(count > 1 for count in uses.values())
 
 
 def apply_exact_variances(free_parameters: list) -> None:
@@ -176,27 +282,30 @@ def apply_exact_variances(free_parameters: list) -> None:
     (conditionals) or no SymPy installed. Ancestors are treated as
     independent of each other: ``Parameter`` stores no covariance, so
     correlations between parameters of one fit are not included.
+
+    The exact variance does not persist: the next public setter or
+    cascade recomputes the variance of a dependent from Scipp again, so
+    it depends on whether a fit or a manual set came last.
     """
     log = global_object.log.getLogger('fitting.fast')
+    dependents, _ = _downstream(free_parameters)
+    memo: dict = {}
+    dependents = {
+        name: d for name, d in dependents.items() if _repeated_ancestor(d, memo) is not False
+    }
+    if not dependents:
+        return  # stock Scipp is already exact for these, and SymPy (slow to load) is not needed
     try:
-        import sympy  # only in the fast-spike environment
+        import sympy  # optional dependency
     except ImportError:
-        log.info('SymPy is not installed: dependents keep the stock (Scipp) variance.')
+        log.warning('SymPy is not installed: dependents keep the stock (Scipp) variance.')
         return
-    dependents, queue = {}, [o for p in free_parameters for o in p._observers]
-    while queue:
-        observer = queue.pop()
-        if (
-            isinstance(observer, Parameter)
-            and not observer.independent
-            and observer.unique_name not in dependents
-        ):
-            dependents[observer.unique_name] = observer
-            queue.extend(observer._observers)
     expressions: dict = {}  # unique_name -> (sympy expression, leaf parameters in order of first appearance) or None
 
     def express(parameter):
-        if parameter.independent:
+        if getattr(
+            parameter, 'independent', True
+        ):  # a plain DescriptorNumber has no `independent`: it is a constant leaf
             return sympy.Symbol(parameter.unique_name), [parameter]
         if parameter.unique_name not in expressions:
             expressions[parameter.unique_name] = None
@@ -218,29 +327,34 @@ def apply_exact_variances(free_parameters: list) -> None:
                             {n: e for n, (e, _) in parts.items()},
                         )
                         expressions[parameter.unique_name] = (parsed, leaves)
-                    except UnsafeExpression:
+                    except Exception:  # noqa: BLE001  # keep the stock variance (logged by the caller)
                         pass
         return expressions[parameter.unique_name]
 
     for dependent in dependents.values():
         entry = express(dependent)
         if entry is None:
-            log.info(
+            log.warning(
                 f'{dependent.unique_name}: exact variance not available, keeping the stock variance.'
             )
             continue
         expression, leaves = entry
         if all(leaf.variance is None for leaf in leaves):
             continue  # nothing to propagate; the stock result (None) is already right
-        symbols = [sympy.Symbol(leaf.unique_name) for leaf in leaves]
-        names = [sympy.Symbol(f'x{i}') for i in range(len(leaves))]
-        canonical = expression.xreplace(dict(zip(symbols, names)))
-        variable = tuple(bool(leaf.variance) for leaf in leaves)
-        function = _exact_variance_function(canonical, variable)
-        variances = [float(leaf.variance or 0.0) for leaf in leaves]
-        dependent._scalar.variance = float(
-            function(*[float(leaf.value) for leaf in leaves], *variances)
-        )
+        try:
+            symbols = [sympy.Symbol(leaf.unique_name) for leaf in leaves]
+            names = [sympy.Symbol(f'x{i}', real=True) for i in range(len(leaves))]
+            canonical = expression.xreplace(dict(zip(symbols, names)))
+            variable = tuple(bool(leaf.variance) for leaf in leaves)
+            function = _exact_variance_function(canonical, variable)
+            variances = [float(leaf.variance or 0.0) for leaf in leaves]
+            exact = float(function(*[float(leaf.value) for leaf in leaves], *variances))
+        except Exception as error:  # noqa: BLE001  # the fit result is already written: never lose it to the variance refinement
+            log.warning(
+                f'{dependent.unique_name}: exact variance failed ({error!r}), keeping the stock variance.'
+            )
+            continue
+        dependent._scalar.variance = exact
 
 
 class LegacyFastLMFit(LMFit):
@@ -265,7 +379,7 @@ class LegacyFastLMFit(LMFit):
         if self.on_decision is not None:
             self.on_decision(self.used_fast_path)
         if reason is not None:
-            global_object.log.getLogger('fitting.fast').info(
+            global_object.log.getLogger('fitting.fast').warning(
                 f'Fast write path not used, fallback to the stock engine: {reason}.'
             )
             return super()._generate_fit_function()
@@ -299,11 +413,31 @@ class LegacyFastLMFit(LMFit):
         _fit_function.__signature__ = self._create_signature(self._cached_pars)
         return _fit_function
 
+    def evaluate(self, x, parameters=None, **kwargs):
+        """
+        Stock ``evaluate`` with the plan rebuilt on every call, so
+        bounds and dependents changed since the last call count.
+
+        The fast write path sets the scalars directly, so the public
+        setters are run afterwards to bring the dependents' bounds and
+        variances up to date, as the stock path does.
+        """
+        self._fit_function = None
+        try:
+            return super().evaluate(x, parameters, **kwargs)
+        finally:
+            if self.used_fast_path:
+                for parameter in self._cached_pars.values():
+                    parameter.value = float(parameter.value)
+
     def fit(self, *args, **kwargs):
         results = super().fit(*args, **kwargs)
-        apply_exact_variances(
-            list({p.unique_name: p for p in self._object.get_free_parameters()}.values())
-        )
+        if (
+            self.used_fast_path
+        ):  # a fallback must give the stock result, variances of dependents included
+            apply_exact_variances(
+                list({p.unique_name: p for p in self._object.get_free_parameters()}.values())
+            )
         return results
 
 

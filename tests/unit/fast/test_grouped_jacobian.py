@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 EasyScience contributors <https://github.com/easyscience>
+# SPDX-License-Identifier: BSD-3-Clause
+
 import numpy as np
 import pytest
 from scipy.optimize._numdiff import approx_derivative
@@ -220,3 +223,85 @@ def test_check_pattern_sees_a_dependence_that_vanishes_at_the_start_point():
     start = np.array([1.0, 1.0, 1.0, 0.0])
     with pytest.raises(ValueError, match='declared pattern'):
         check_pattern(residual, start, uses, [3, 3], bounds=(np.full(4, -5.0), np.full(4, 5.0)))
+
+
+@pytest.mark.parametrize('n_spectra', range(2, 31))
+def test_check_pattern_catches_a_single_undeclared_leak_for_any_number_of_spectra(n_spectra):
+    """A parameter read by one spectrum more than declared must be seen whatever the number of columns is."""
+    x = np.linspace(0, 1, 5)
+    uses = np.zeros((n_spectra, n_spectra + 1), bool)
+    uses[:, 0] = True
+    uses[np.arange(n_spectra), 1 + np.arange(n_spectra)] = True
+
+    def residual(p):
+        parts = [p[0] * x + p[1 + i] for i in range(n_spectra)]
+        parts[1] = (
+            parts[1] + 0.5 * p[1]
+        )  # background of spectrum 0 also acts on spectrum 1: undeclared
+        return np.concatenate(parts)
+
+    with pytest.raises(ValueError, match='declared pattern misses'):
+        check_pattern(residual, np.linspace(0.5, 1.5, n_spectra + 1), uses, [5] * n_spectra)
+
+
+def _domain_edge_model(leak: bool):
+    """sqrt(1 - p0) is NaN for p0 > 1: a forward step from p0 = 1 leaves the domain."""
+    x = np.linspace(0, 1, 4)
+
+    def residual(p):
+        with np.errstate(invalid='ignore'):
+            return np.concatenate([
+                np.sqrt(1.0 - p[0]) * x + p[0],
+                p[1] * x + (3 * p[0] if leak else 0.0),
+            ])
+
+    return residual
+
+
+EDGE_BOUNDS = (np.array([0.0, -9.0]), np.array([1.0, 9.0]))
+EDGE_USES = np.array([[True, False], [False, True]])
+
+
+def test_check_pattern_steps_inside_the_bounds_so_a_point_on_the_edge_is_checked():
+    with pytest.raises(ValueError, match='declared pattern misses'):
+        check_pattern(
+            _domain_edge_model(leak=True),
+            np.array([1.0, 0.5]),
+            EDGE_USES,
+            [4, 4],
+            bounds=EDGE_BOUNDS,
+        )
+    check_pattern(
+        _domain_edge_model(leak=False), np.array([1.0, 0.5]), EDGE_USES, [4, 4], bounds=EDGE_BOUNDS
+    )
+
+
+def test_check_pattern_refuses_a_residual_that_is_not_finite_instead_of_passing():
+    with pytest.raises(ValueError, match='not finite'):
+        check_pattern(
+            _domain_edge_model(leak=True), np.array([1.0, 0.5]), EDGE_USES, [4, 4]
+        )  # no bounds: steps leave the domain
+
+
+def test_jacobian_refuses_a_parameter_vector_of_the_wrong_length():
+    jac = make_jacobian(lambda p: np.array([p[0], 2 * p[0]]), np.array([[True], [True]]), [1, 1])
+    with pytest.raises(ValueError, match='parameter'):
+        jac(np.array([1.0, 2.0]))
+
+
+def test_jacobian_refuses_a_residual_of_the_wrong_length():
+    jac = make_jacobian(
+        lambda p: np.array([p[0], 2 * p[0], 3 * p[0]]), np.array([[True], [True]]), [1, 1]
+    )
+    with pytest.raises(ValueError, match='residual'):
+        jac(np.array([1.0]))
+
+
+def test_check_pattern_refuses_a_parameter_vector_that_does_not_match_the_declaration():
+    with pytest.raises(ValueError, match='parameter'):
+        check_pattern(
+            lambda p: np.array([p[0], p[1]]),
+            np.array([1.0, 2.0]),
+            np.array([[True], [True]]),
+            [1, 1],
+        )

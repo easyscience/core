@@ -5,42 +5,46 @@
 Compile a dependency expression (``'2 * a + b'``) into a plain function
 of floats, once, behind an AST whitelist.
 
-Why a gate: ``sympy.parse_expr`` and ``eval`` execute the string, and
-SymPy documents ``parse_expr`` as unsafe for untrusted input, so handing
-it a raw expression would be *worse* than asteval's sandbox. ``gate``
-parses with ``ast`` first and accepts only: numeric constants, ``pi``
-and ``e``, names from the dependency map, ``+ - * / ** %``, unary
-``+ -``, one-argument calls of a fixed function table, and calls of
+Expressions can come from files, so they are treated as untrusted. They
+are never handed to ``eval`` or to SymPy's parser as text. ``gate``
+parses an expression with ``ast`` and accepts only numeric constants,
+``pi`` and ``e``, names from the dependency map, ``+ - * / ** %``, unary
+``+ -``, one-argument calls of a fixed function table and calls of
 functions registered with ``register_function``. Everything else
-(attributes, subscripts, lambdas, comprehensions, f-strings, comparisons
-and conditionals, names starting with an underscore, unknown names,
-keyword or starred arguments) raises ``UnsafeExpression``, and the
-caller falls back to asteval, which stays the reference semantics.
+(attributes, subscripts, lambdas, comprehensions, f-strings, boolean
+operators outside a conditional test, names starting with an underscore,
+unknown names, keyword or starred arguments) raises ``UnsafeExpression``,
+and the caller falls back to the stock evaluation.
 
-Two compilers sit behind the gate so the benchmark can say whether SymPy
-buys anything for plain values: ``compile_sympy_values`` (gate ->
-``parse_expr`` -> ``lambdify``) and ``compile_ast_values`` (gate ->
-``compile`` of the gated tree). Both return a function of the floats in
-``names`` order. They return values only; unit, variance and bounds of a
-dependent stay the job of ``Parameter`` arithmetic, so callers must
-restrict this to dimensionless inputs.
+Two compilers work on the gated tree. ``compile_ast_values`` compiles it
+directly and needs no extra package. ``compile_sympy_values`` translates
+it node by node into a SymPy expression and uses ``lambdify``. Both
+return a function of the floats in ``names`` order. They return values
+only; unit, variance and bounds of a dependent stay the job of
+``Parameter``, so callers must restrict this to dimensionless inputs.
 
-Shortcuts (limits): at most 1000 characters and 200 nodes; constants up
-to 1e6; ``**`` needs a constant exponent of magnitude <= 64 or a name
-(so ``9**9**9`` and ``a**1000`` are refused rather than evaluated); no
-conditionals.
+Limits: at most 1000 characters and 200 nodes; constants up to 1e6;
+``**`` needs a constant exponent of magnitude at most 64 or a name; a
+subexpression made of constants only may not exceed about 2**1000 (so
+``9**9**9``, ``a**1000`` and ``(9**64)**64**...`` are refused rather
+than evaluated); a conditional needs a test made of comparisons.
 """
 
 from __future__ import annotations
 
 import ast
 import keyword
+import math
 from collections.abc import Callable
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-MAX_LENGTH, MAX_NODES, MAX_CONSTANT, MAX_EXPONENT = 1000, 200, 1e6, 64
+if TYPE_CHECKING:
+    import sympy
+
+MAX_LENGTH, MAX_NODES, MAX_CONSTANT, MAX_EXPONENT, MAX_BITS = 1000, 200, 1e6, 64, 1000
 
 _NUMPY_FUNCTIONS = {
     'sqrt': np.sqrt,
@@ -74,6 +78,14 @@ def register_function(name: str, function: Callable[..., float]) -> None:
     functions (its dependency map holds descriptors only), so a
     dependent that uses one is only accelerated, never produced, by this
     module.
+
+
+    Parameters
+    ----------
+    name : str
+        Name the expressions use for the function.
+    function : Callable[..., float]
+        The function; called with floats.
 
     Raises
     ------
@@ -156,16 +168,84 @@ def gate(expression: str, names: Sequence[str]) -> ast.Expression:
         tree = ast.parse(expression.strip(), mode='eval')
     except SyntaxError as error:
         raise UnsafeExpression(f'not a valid expression: {error.msg}') from None
+    except (RecursionError, MemoryError):
+        raise UnsafeExpression('expression is nested too deeply') from None
     allowed_names = set(names)
-    tree = ast.fix_missing_locations(_StripValue(allowed_names).visit(tree))
-    call_functions = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
-    count = 0
-    for node in ast.walk(tree):
-        count += 1
-        if count > MAX_NODES:
+    try:
+        tree = ast.fix_missing_locations(_StripValue(allowed_names).visit(tree))
+        nodes = list(ast.walk(tree))  # parents before children
+        if len(nodes) > MAX_NODES:
             raise UnsafeExpression(f'expression has more than {MAX_NODES} nodes')
-        _check(node, allowed_names, id(node) in call_functions)
+        call_functions = {id(n.func) for n in nodes if isinstance(n, ast.Call)}
+        in_test: set[int] = set()
+        for node in nodes:
+            if isinstance(node, ast.IfExp):
+                if not _is_condition(node.test):
+                    raise UnsafeExpression(
+                        'the test of a conditional must be a boolean made of comparisons'
+                    )
+                in_test.update(id(n) for n in ast.walk(node.test))
+        bits: dict[int, float | None] = {}
+        for node in reversed(nodes):  # children before parents, without recursion
+            if (
+                isinstance(node, ast.BoolOp)
+                or (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not))
+            ) and id(node) not in in_test:
+                raise UnsafeExpression(
+                    'boolean operators are only allowed between comparisons in a conditional test'
+                )
+            _check(node, allowed_names, id(node) in call_functions)
+            bits[id(node)] = _magnitude_bits(node, bits)
+    except (RecursionError, MemoryError):
+        raise UnsafeExpression('expression is nested too deeply') from None
     return tree
+
+
+def _is_condition(node: ast.AST) -> bool:
+    """
+    True for a comparison, or ``and``/``or``/``not`` of conditions:
+    stock treats a Parameter object as always true, a float is not.
+    """
+    if isinstance(node, ast.Compare):
+        return True
+    if isinstance(node, ast.BoolOp):
+        return all(_is_condition(v) for v in node.values)
+    return (
+        isinstance(node, ast.UnaryOp)
+        and isinstance(node.op, ast.Not)
+        and _is_condition(node.operand)
+    )
+
+
+def _magnitude_bits(node: ast.AST, bits: dict[int, float | None]) -> float | None:
+    """
+    Upper bound of ``log2|value|`` for a subtree of constants only
+    (``None`` if it reads a name or calls a function).
+
+    Python integers have no limit, so ``((9**64)**64)**64`` would
+    allocate gigabytes at call time even though every constant and
+    exponent is small.
+    """
+    if isinstance(node, ast.Constant):
+        return math.log2(abs(node.value)) if node.value else 0.0
+    if isinstance(node, ast.UnaryOp):
+        return bits.get(id(node.operand))
+    if not isinstance(node, ast.BinOp):
+        return None
+    left, right = bits.get(id(node.left)), bits.get(id(node.right))
+    if left is None or right is None:
+        return None
+    if isinstance(node.op, ast.Pow):
+        exponent = node.right
+        exponent = exponent.operand if isinstance(exponent, ast.UnaryOp) else exponent
+        result = max(left, 0.0) * abs(exponent.value)
+    elif isinstance(node.op, ast.Mult):
+        result = left + right
+    else:  # + - / %
+        result = max(left, right) + 1.0
+    if result > MAX_BITS:
+        raise UnsafeExpression(f'constant subexpression larger than 2**{MAX_BITS}')
+    return result
 
 
 def _check_identifier(name: object, taken: set[str]) -> None:
@@ -281,23 +361,34 @@ def compile_ast_values(expression: str, names: Sequence[str]) -> Callable[..., f
     )  # noqa: S307  # gated tree only
 
 
-def parse_to_sympy(expression: str, mapping: dict):
+def parse_to_sympy(expression: str, mapping: dict) -> sympy.Expr:
     """
-    Gate, then parse ``expression`` with no builtins into a SymPy
-    expression; each name is replaced by ``mapping[name]``.
+    Gate, then translate the gated tree into a SymPy expression; each name is replaced by ``mapping[name]``.
 
     ``mapping`` values are SymPy symbols or whole SymPy expressions, so
     a dependent can be written in terms of the inputs of its inputs
     (this is how a shared ancestor is seen once, not twice).
 
-    Raises
-    ------
-    UnsafeExpression
-        If the gate refuses the expression or a name, or it contains a
-        conditional (SymPy cannot take ``if``).
+
+    Parameters
+    ----------
+    expression : str
+        Dependency expression.
+    mapping : dict
+        Name to SymPy symbol or expression.
+
+    Returns
+    -------
+    sympy.Expr
+        The parsed expression.
+
+    Notes
+    -----
+    ``UnsafeExpression`` propagates when the gate refuses the expression
+    or a name, or when it contains a conditional (SymPy cannot take
+    ``if``).
     """
-    import sympy  # imported here: sympy is only installed in the fast-spike environment
-    from sympy.parsing.sympy_parser import parse_expr
+    import sympy  # imported here: sympy is only an optional extra
 
     functions = {
         'sqrt': sympy.sqrt,
@@ -314,7 +405,35 @@ def parse_to_sympy(expression: str, mapping: dict):
         'cosh': sympy.cosh,
         'tanh': sympy.tanh,
         'abs': sympy.Abs,
+        **{name: sympy.Function(name) for name in _USER_FUNCTIONS},
     }
+    constants = {'pi': sympy.pi, 'e': sympy.E}
+    binary = {
+        ast.Add: lambda x, y: x + y,
+        ast.Sub: lambda x, y: x - y,
+        ast.Mult: lambda x, y: x * y,
+        ast.Div: lambda x, y: x / y,
+        ast.Pow: lambda x, y: x**y,
+        ast.Mod: sympy.Mod,
+    }
+
+    def translate(node: ast.AST):
+        # Node by node, so that no text ever reaches SymPy's parser (parse_expr evaluates its input).
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, int):
+                return sympy.Integer(node.value)
+            return sympy.Float(repr(node.value))
+        if isinstance(node, ast.Name):
+            return mapping[node.id] if node.id in mapping else constants[node.id]
+        if isinstance(node, ast.UnaryOp):
+            operand = translate(node.operand)
+            return -operand if isinstance(node.op, ast.USub) else operand
+        if isinstance(node, ast.BinOp):
+            return binary[type(node.op)](translate(node.left), translate(node.right))
+        if isinstance(node, ast.Call):
+            return functions[node.func.id](*[translate(arg) for arg in node.args])
+        raise UnsafeExpression(f'{type(node).__name__} cannot be turned into a SymPy expression')
+
     tree = gate(expression, list(mapping))
     if any(
         isinstance(n, _CONDITIONAL_NODES)
@@ -322,21 +441,12 @@ def parse_to_sympy(expression: str, mapping: dict):
         for n in ast.walk(tree)
     ):
         raise UnsafeExpression('conditionals are compiled by compile_ast_values only')
-    custom = {name: sympy.Function(name) for name in _USER_FUNCTIONS}
-    # parse_expr wraps numbers in Integer/Float/Rational calls, so those names must exist in its globals
-    parse_globals = {
-        '__builtins__': {},
-        'Integer': sympy.Integer,
-        'Float': sympy.Float,
-        'Rational': sympy.Rational,
-    }
-    local = {**functions, 'pi': sympy.pi, 'e': sympy.E, **custom, **mapping}
-    return parse_expr(ast.unparse(tree.body), local_dict=local, global_dict=parse_globals)
+    return translate(tree.body)
 
 
 def compile_sympy_values(expression: str, names: Sequence[str]) -> Callable[..., float]:
     """
-    Gate, then ``parse_expr`` with no builtins and ``lambdify`` to
+    Gate, translate the gated tree to SymPy and ``lambdify`` to
     NumPy; same signature as ``compile_ast_values``.
     """
     import sympy
@@ -359,17 +469,25 @@ def compile_variance(expression: str, names: Sequence[str]) -> Callable[..., flo
     (``'a * b + a'``) as one variable, so the shared-operand correlation
     is right. Inputs that came from one fit are correlated with each
     other; their covariance is not available here (``Parameter`` stores
-    none). Needs sympy (fast-spike environment only).
+    none). Needs SymPy (optional dependency). The gate's
+    ``UnsafeExpression`` propagates for a refused expression or name.
 
-    Raises
-    ------
-    UnsafeExpression
-        If the gate refuses the expression or a name.
+    Parameters
+    ----------
+    expression : str
+        Dependency expression.
+    names : Sequence[str]
+        The symbols allowed as variables, in the order of the arguments of the result.
+
+    Returns
+    -------
+    Callable[..., float]
+        ``g(*values, *variances)``.
     """
     import sympy
 
     gate(expression, names)
-    symbols = [sympy.Symbol(name) for name in names]
+    symbols = [sympy.Symbol(name, real=True) for name in names]
     parsed = parse_to_sympy(expression, dict(zip(names, symbols)))
     # the gate refuses leading underscores, so no user name can clash with these
     variances = [sympy.Symbol(f'__var_{i}') for i in range(len(symbols))]

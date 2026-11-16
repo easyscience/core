@@ -622,10 +622,11 @@ class DescriptorArray(DescriptorBase):
                     raise UnitError(
                         f'Values with units {self.unit} and {other.unit} are incompatible'
                     ) from None
-            result = self._apply_operation(other, reversed_operation, units_must_match)
-            # Revert `self` to its original unit
-            self.convert_unit(original_unit)
-            return result
+            try:
+                return self._apply_operation(other, reversed_operation, units_must_match)
+            finally:
+                # Revert `self` to its original unit, also when the operation fails
+                self.convert_unit(original_unit)
         else:
             # Delegate to operation to __self__ for other types (e.g., list, scalar)
             return self._apply_operation(other, reversed_operation, units_must_match)

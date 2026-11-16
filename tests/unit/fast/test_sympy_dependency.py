@@ -1,7 +1,14 @@
+# SPDX-FileCopyrightText: 2026 EasyScience contributors <https://github.com/easyscience>
+# SPDX-License-Identifier: BSD-3-Clause
+
+import importlib.util
+
 import numpy as np
 import pytest
 
-pytest.importorskip('sympy')  # only in fast-spike-env
+needs_sympy = pytest.mark.skipif(
+    importlib.util.find_spec('sympy') is None, reason='needs SymPy (fast-spike environment)'
+)
 
 from asteval import Interpreter
 
@@ -122,7 +129,10 @@ def _asteval(expression, values):
     return result
 
 
-@pytest.mark.parametrize('compile_values', [compile_sympy_values, compile_ast_values])
+@pytest.mark.parametrize(
+    'compile_values',
+    [pytest.param(compile_sympy_values, marks=needs_sympy, id='sympy'), compile_ast_values],
+)
 @pytest.mark.parametrize('expression', VALID)
 def test_compiled_values_equal_asteval(expression, compile_values):
     function = compile_values(expression, NAMES)
@@ -135,7 +145,10 @@ def test_compiled_values_equal_asteval(expression, compile_values):
         )
 
 
-@pytest.mark.parametrize('compile_values', [compile_sympy_values, compile_ast_values])
+@pytest.mark.parametrize(
+    'compile_values',
+    [pytest.param(compile_sympy_values, marks=needs_sympy, id='sympy'), compile_ast_values],
+)
 def test_compile_refuses_unsafe_before_building_anything(compile_values):
     with pytest.raises(UnsafeExpression):
         compile_values("__import__('os').system('echo hi')", NAMES)
@@ -165,13 +178,19 @@ BAD_NAMES = [
 
 
 @pytest.mark.parametrize('bad', BAD_NAMES)
-@pytest.mark.parametrize('compile_values', [compile_sympy_values, compile_ast_values])
+@pytest.mark.parametrize(
+    'compile_values',
+    [pytest.param(compile_sympy_values, marks=needs_sympy, id='sympy'), compile_ast_values],
+)
 def test_compile_refuses_bad_names_before_building_any_code(bad, compile_values):
     with pytest.raises(UnsafeExpression):
         compile_values('1 + 1', ['a', bad])
 
 
-@pytest.mark.parametrize('compile_values', [compile_sympy_values, compile_ast_values])
+@pytest.mark.parametrize(
+    'compile_values',
+    [pytest.param(compile_sympy_values, marks=needs_sympy, id='sympy'), compile_ast_values],
+)
 def test_compile_refuses_duplicate_and_non_string_names(compile_values):
     with pytest.raises(UnsafeExpression):
         compile_values('a', ['a', 'a'])
@@ -196,13 +215,19 @@ def custom():
     unregister_function('twice')
 
 
-@pytest.mark.parametrize('compile_values', [compile_sympy_values, compile_ast_values])
+@pytest.mark.parametrize(
+    'compile_values',
+    [pytest.param(compile_sympy_values, marks=needs_sympy, id='sympy'), compile_ast_values],
+)
 def test_registered_function_is_compiled_with_any_positional_arity(custom, compile_values):
     f = compile_values('twice(a) + lorentz(x, 0.5)', ('a', 'x'))
     assert f(1.5, 0.3) == pytest.approx(3.0 + 0.5 / (np.pi * (0.09 + 0.25)))
 
 
-@pytest.mark.parametrize('compile_values', [compile_sympy_values, compile_ast_values])
+@pytest.mark.parametrize(
+    'compile_values',
+    [pytest.param(compile_sympy_values, marks=needs_sympy, id='sympy'), compile_ast_values],
+)
 def test_pi_and_e_are_available(compile_values):
     assert compile_values('pi * a + e', ('a',))(2.0) == pytest.approx(2 * np.pi + np.e)
 
@@ -244,6 +269,7 @@ from easyscience._fast.sympy_dependency import compile_variance  # noqa: E402
 @pytest.mark.parametrize(
     'expression', ['2*a', 'a + b', 'a * b', 'a / b', 'sqrt(a**2 + b**2)', 'exp(-a) * b', 'a*b + a']
 )
+@needs_sympy
 def test_variance_matches_numerical_derivative(expression):
     f = compile_sympy_values(expression, ('a', 'b'))
     g = compile_variance(expression, ('a', 'b'))
@@ -253,6 +279,7 @@ def test_variance_matches_numerical_derivative(expression):
     assert g(*x, *var) == pytest.approx(sum(gi**2 * v for gi, v in zip(grad, var)), rel=1e-6)
 
 
+@needs_sympy
 def test_variance_agrees_with_parameter_arithmetic_when_each_symbol_appears_once():
     a, b = Parameter(1.3, variance=0.04), Parameter(0.7, variance=0.09)
     c = Parameter(0.0)
@@ -261,6 +288,7 @@ def test_variance_agrees_with_parameter_arithmetic_when_each_symbol_appears_once
     assert g(1.3, 0.7, 0.04, 0.09) == pytest.approx(c.variance, rel=1e-12)
 
 
+@needs_sympy
 def test_repeated_symbol_variance_is_right_where_parameter_arithmetic_ignores_the_correlation():
     a = Parameter(2.0, variance=0.25)
     b = Parameter(3.0, variance=0.0)
@@ -296,6 +324,7 @@ def test_ast_compiler_matches_python_semantics_for_conditionals(expression):
 
 
 @pytest.mark.parametrize('expression', CONDITIONAL[:3])
+@needs_sympy
 def test_sympy_compiler_refuses_conditionals_so_the_caller_falls_back(expression):
     with pytest.raises(UnsafeExpression):
         compile_sympy_values(expression, ('a', 'b'))
@@ -305,3 +334,83 @@ def test_value_attribute_only_on_a_mapped_name():
     for bad in ('c.value', 'sqrt.value', '(a+b).value', 'a.value.value'):
         with pytest.raises(UnsafeExpression):
             gate(bad, ('a', 'b'))
+
+
+INTEGER_POWER_CHAINS = [
+    '((((9**64)**64)**64)**64)**64',
+    '(999999**64)**64',
+    '((2**64)**64)**64 + a',
+    'a + (10**64)**64 * b',
+]
+
+
+@pytest.mark.parametrize('expression', INTEGER_POWER_CHAINS)
+def test_gate_refuses_constant_subexpressions_that_overflow(expression):
+    """Integers are unbounded in Python and SymPy: a chain of small powers would otherwise allocate gigabytes."""
+    with pytest.raises(UnsafeExpression, match='constant'):
+        gate(expression, NAMES)
+
+
+def test_gate_accepts_large_but_finite_constant_subexpressions():
+    gate('(9**64) * a + 10**20', NAMES)
+
+
+NON_BOOLEAN_TESTS = [
+    'a if b else -a',
+    'a and b',
+    'a or 1',
+    'not a',
+    'a if a.value > 0 and b else 0',
+    '1 if not b else a',
+]
+BOOLEAN_TESTS = [
+    'a if a.value > 0 else -a',
+    'a if a.value > 0 and b.value > 0 else 0',
+    'b if not a.value > 1 else a',
+    'a if (a.value > 0 or b.value > 0) else 1',
+]
+
+
+@pytest.mark.parametrize('expression', NON_BOOLEAN_TESTS)
+def test_gate_refuses_truthiness_of_a_parameter(expression):
+    """Stock treats a Parameter object as always true; the compiled float would be false at 0."""
+    with pytest.raises(UnsafeExpression, match='boolean'):
+        gate(expression, NAMES)
+
+
+@pytest.mark.parametrize('expression', BOOLEAN_TESTS)
+def test_gate_accepts_conditionals_whose_tests_are_comparisons(expression):
+    gate(expression, NAMES)
+
+
+def test_very_long_chains_are_refused_not_a_recursion_error():
+    with pytest.raises(UnsafeExpression):
+        gate('a+' * 499 + 'a', NAMES)
+    with pytest.raises(UnsafeExpression):
+        gate('-' * 600 + 'a', NAMES)
+
+
+@needs_sympy
+def test_exact_variance_of_abs_is_the_variance_of_the_input():
+    g = compile_variance('abs(a)', ('a',))
+    assert g(-1.0, 0.1) == pytest.approx(0.1)
+    assert g(2.0, 0.1) == pytest.approx(0.1)
+
+
+@needs_sympy
+def test_sympy_never_parses_text(monkeypatch):
+    """SymPy's parse_expr evaluates text; the gated tree must be translated node by node instead."""
+    import sympy
+    import sympy.parsing.sympy_parser as sympy_parser
+
+    from easyscience._fast.sympy_dependency import parse_to_sympy
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('parse_expr must not be used')
+
+    monkeypatch.setattr(sympy_parser, 'parse_expr', forbidden)
+    monkeypatch.setattr('sympy.parse_expr', forbidden, raising=False)
+    a, b = sympy.Symbol('a'), sympy.Symbol('b')
+    assert parse_to_sympy('2 * a + sqrt(b) ** 2 - abs(a) / 4 + pi', {'a': a, 'b': b}) is not None
+    assert parse_to_sympy('a % 3', {'a': a}) == sympy.Mod(a, 3)
+    assert parse_to_sympy('1 / 3', {}) == sympy.Rational(1, 3)

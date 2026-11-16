@@ -45,14 +45,14 @@ class FastFitter(_FastEngineMixin, Fitter):
     other minimizer raises ``NotImplementedError`` instead of silently
     using a different calling convention.
 
-    The layout of ``p`` is the order of
-    ``fit_object.get_free_parameters()`` (name-sorted, not the order of
-    declaration) unless ``parameters`` is given; pass it to make the
-    model independent of that order.
+    ``parameters`` is required and defines the layout of ``p``. There is
+    no default: the order of ``fit_object.get_free_parameters()`` is
+    name-sorted, not the order of declaration, so a model written in
+    declaration order would silently get its parameters swapped.
     """
 
     def __init__(
-        self, fit_object, fit_function: Callable, parameters: Sequence[Parameter] | None = None
+        self, fit_object: object, fit_function: Callable, *, parameters: Sequence[Parameter]
     ):
         """
         Parameters
@@ -62,11 +62,13 @@ class FastFitter(_FastEngineMixin, Fitter):
         fit_function : Callable
             Native model ``f(x, p)`` returning the model values; must
             not keep or modify ``p``.
-        parameters : Sequence[Parameter] | None, default=None
+        parameters : Sequence[Parameter]
             The free parameters in the order ``p`` should have; must be
             exactly the free parameters.
         """
-        self._parameter_order = None if parameters is None else list(parameters)
+        self._parameter_order = list(parameters)
+        # Kept so that the wrapper built for each fit always wraps the native function, never an earlier wrapper.
+        self._native_function = fit_function
         super().__init__(fit_object, fit_function)
 
     def _fit_function_wrapper(
@@ -76,7 +78,7 @@ class FastFitter(_FastEngineMixin, Fitter):
         Inject the real x into a native ``f(x, p)`` and flatten the
         result.
         """
-        func = self._fit_function
+        func = self._native_function
 
         def wrapped(x, p):
             y = func(x if real_x is None else real_x, p)
@@ -89,17 +91,19 @@ class FastMultiFitter(_FastEngineMixin, MultiFitter):
     """
     ``MultiFitter`` for native models: one ``f_i(x, p)`` per dataset,
     all receiving the same vector ``p`` of the free parameters of all
-    fit objects (shared parameters appear once). Dependent quantities
-    are computed inside the model from ``p``.
+    fit objects (shared parameters appear once), in the order of the
+    required ``parameters``. Dependent quantities are computed inside
+    the model from ``p``.
     """
 
     def __init__(
         self,
         fit_objects: Sequence | None = None,
         fit_functions: Sequence[Callable] | None = None,
-        parameters: Sequence[Parameter] | None = None,
+        *,
+        parameters: Sequence[Parameter],
     ):
-        self._parameter_order = None if parameters is None else list(parameters)
+        self._parameter_order = list(parameters)
         super().__init__(fit_objects, fit_functions)
 
     def _fit_function_wrapper(
