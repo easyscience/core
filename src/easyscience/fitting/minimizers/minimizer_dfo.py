@@ -80,6 +80,7 @@ class DFO(MinimizerBase):
         tolerance: float | None = None,
         max_evaluations: int | None = None,
         progress_callback: Callable[[dict], None] | None = None,
+        abort_test: Callable[[], bool] | None = None,
         callback: Callable[[DFOCallbackState], None] | None = None,
         **kwargs,
     ) -> FitResults:
@@ -103,6 +104,12 @@ class DFO(MinimizerBase):
         progress_callback : Callable[[dict], None] | None, default=None
             Optional callback receiving normalized progress payloads.
             Its return value is ignored.
+        abort_test : Callable[[], bool] | None, default=None
+            Optional callback that returns ``True`` to stop the fit. It
+            is polled before every objective evaluation. DFO-LS cannot
+            return a partial result, so a stopped fit raises
+            ``FitError('Fit aborted by user')`` with the parameters
+            restored to their pre-fit values. By default, None.
         callback : Callable[[DFOCallbackState], None] | None, default=None
             Optional native DFO callback.
         **kwargs :
@@ -118,7 +125,7 @@ class DFO(MinimizerBase):
         Raises
         ------
         FitError
-            If the DFO fit fails.
+            If the DFO fit fails or is stopped by ``abort_test``.
         """
         x, y, weights = np.asarray(x), np.asarray(y), np.asarray(weights)
 
@@ -128,7 +135,7 @@ class DFO(MinimizerBase):
         if progress_callback is not None and callback is None:
             callback = self._make_progress_adapter(progress_callback)
 
-        model_function = self._make_model(callback=callback)
+        model_function = self._make_model(callback=callback, abort_test=abort_test)
         model = model_function(x, y, weights)
         self._cached_model = model
         self._cached_model.x = x
@@ -153,6 +160,7 @@ class DFO(MinimizerBase):
     def _make_model(
         self,
         callback: Callable[[DFOCallbackState], None] | None = None,
+        abort_test: Callable[[], bool] | None = None,
     ) -> Callable:
         """
         Generate a model from the supplied ``fit_function`` and
@@ -163,6 +171,10 @@ class DFO(MinimizerBase):
         ----------
         callback : Callable[[DFOCallbackState], None] | None, default=None
             Optional callback invoked on each objective evaluation.
+        abort_test : Callable[[], bool] | None, default=None
+            Optional callback polled before each objective evaluation;
+            when it returns ``True`` the objective raises ``FitError``,
+            which DFO-LS lets propagate out of ``dfols.solve``.
 
         Returns
         -------
@@ -180,6 +192,8 @@ class DFO(MinimizerBase):
                 }
 
                 def _residuals(pars_values: List[float]) -> np.ndarray:
+                    if abort_test is not None and abort_test():
+                        raise FitError('Fit aborted by user')
                     for idx, par_name in enumerate(dfo_pars.keys()):
                         dfo_pars[par_name] = pars_values[idx]
                     return (y - fit_func(x, **dfo_pars)) * weights

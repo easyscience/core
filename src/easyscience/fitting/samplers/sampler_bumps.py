@@ -138,7 +138,13 @@ class DreamSampler(EngineBase):
         progress_callback : Callable[[dict], None] | None, default=None
             Optional callback for progress updates during sampling.  The
             payload dict includes ``iteration`` (DREAM generation
-            number) and ``sampling: True``. Any return value is ignored.
+            number), ``total_steps`` (the generation number the run will
+            end at, from ``DreamFit.max_steps``) and ``sampling: True``.
+            On a fresh run the last ``iteration`` equals
+            ``total_steps``. On resume both continue the saved chain's
+            count (burn-in excluded), and the run can end one
+            generation short of ``total_steps``. Any return value is
+            ignored.
         abort_test : Callable[[], bool] | None, default=None
             Optional callback that returns ``True`` to signal that
             sampling should be aborted. Called periodically during the
@@ -193,17 +199,13 @@ class DreamSampler(EngineBase):
         if progress_callback is not None:
             if not callable(progress_callback):
                 raise ValueError('progress_callback must be callable')
-            # Compute total DREAM steps for progress display (burn + sampling generations).
-            # BUMPS DREAM default population count is 10 when not specified by the user.
-            # A negative ``pop`` (resume) is an absolute chain count.
-            _dream_default_pop = 10
-            pop_val = abs(pop) if pop is not None else _dream_default_pop
-            _total_steps = burn + (samples + pop_val - 1) // pop_val
+            # The generation count DREAM will run, from the same options the driver gets.
+            total_steps = DreamFit.max_steps(problem, dream_kwargs)
             monitors.append(
                 BumpsProgressMonitor(
                     problem,
                     progress_callback,
-                    partial(self._build_sample_progress_payload, total_steps=_total_steps),
+                    partial(self._build_sample_progress_payload, total_steps=total_steps),
                 )
             )
 
@@ -351,7 +353,8 @@ class DreamSampler(EngineBase):
         Build a progress payload for Bayesian DREAM sampling steps.
 
         Called by :class:`BumpsProgressMonitor` at each DREAM
-        generation, with ``total_steps`` bound up front by the caller.
+        generation, with ``total_steps`` (``DreamFit.max_steps``) bound
+        up front by the caller.
         The payload includes ``sampling: True`` so downstream consumers
         can distinguish sampling progress from classical fitting
         progress; the remaining keys match the classical-fit payload

@@ -251,6 +251,46 @@ def test_max_evaluations_populates_fit_result_fields(fit_engine):
 
 
 @pytest.mark.fast
+@pytest.mark.parametrize(
+    'fit_engine, fit_method',
+    [
+        (Minimizers.LMFit, None),
+        (Minimizers.LMFit, 'least_squares'),
+        (Minimizers.LMFit, 'powell'),
+        (Minimizers.DFO, None),
+    ],
+    ids=['lmfit-leastsq', 'lmfit-least_squares', 'lmfit-powell', 'dfo'],
+)
+def test_abort_test_stops_fit_and_restores_parameters(fit_engine, fit_method) -> None:
+    """abort_test stops lmfit (every method) and DFO at the first True and restores the start values."""
+    ref_sin = AbsSin(0.2, np.pi)
+    sp_sin = AbsSin(0.354, 3.05)
+
+    x = np.linspace(0, 5, 200)
+    weights = np.ones_like(x)
+    y = ref_sin(x)
+
+    sp_sin.offset.fixed = False
+    sp_sin.phase.fixed = False
+
+    f = Fitter(sp_sin, sp_sin)
+    f.switch_minimizer(fit_engine)
+    method_kwargs = {'method': fit_method} if fit_method is not None else {}
+    polls = []
+
+    def abort_test() -> bool:
+        polls.append(None)
+        return len(polls) > 3
+
+    with pytest.raises(FitError, match='Fit aborted by user'):
+        f.fit(x=x, y=y, weights=weights, abort_test=abort_test, **method_kwargs)
+
+    assert len(polls) == 4
+    assert sp_sin.phase.value == 3.05
+    assert sp_sin.offset.value == 0.354
+
+
+@pytest.mark.fast
 def test_bumps_max_evaluations_counts_objective_calls() -> None:
     """Bumps reports actual objective calls, which can exceed the step budget."""
     ref_sin = AbsSin(0.2, np.pi)

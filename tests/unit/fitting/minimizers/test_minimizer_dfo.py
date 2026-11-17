@@ -66,7 +66,7 @@ class TestDFOFit:
         minimizer._dfo_fit.assert_called_once_with(
             cached_pars, mock_model, user_params={'logging.save_diagnostic_info': True}
         )
-        minimizer._make_model.assert_called_once_with(callback=None)
+        minimizer._make_model.assert_called_once_with(callback=None, abort_test=None)
         minimizer._set_parameter_fit_result.assert_called_once_with('fit')
         minimizer._gen_fit_results.assert_called_once_with('fit', 1)
         mock_model_function.assert_called_once_with(1.0, 2.0, 1)
@@ -85,9 +85,11 @@ class TestDFOFit:
 
         callback = MagicMock()
 
-        minimizer.fit(x=1.0, y=2.0, weights=1, callback=callback)
+        abort_test = MagicMock(return_value=False)
 
-        minimizer._make_model.assert_called_once_with(callback=callback)
+        minimizer.fit(x=1.0, y=2.0, weights=1, callback=callback, abort_test=abort_test)
+
+        minimizer._make_model.assert_called_once_with(callback=callback, abort_test=abort_test)
 
     def test_generate_fit_function(self, minimizer: DFO) -> None:
         # When
@@ -158,6 +160,25 @@ class TestDFOFit:
             'pmock_parm_1': 1111,
             'pmock_parm_2': 2222,
         }
+
+    @pytest.mark.parametrize('stop', [False, True], ids=['continue', 'stop'])
+    def test_make_model_abort_test(self, minimizer: DFO, stop: bool) -> None:
+        mock_fit_function = MagicMock(return_value=np.array([11, 22]))
+        minimizer._generate_fit_function = MagicMock(return_value=mock_fit_function)
+        mock_parm_1 = MagicMock()
+        mock_parm_1.value = 1000.0
+        minimizer._cached_pars = {'mock_parm_1': mock_parm_1}
+
+        model = minimizer._make_model(abort_test=lambda: stop)
+        residuals_for_model = model(x=np.array([1, 2]), y=np.array([10, 20]), weights=np.ones(2))
+
+        if stop:
+            with pytest.raises(FitError, match='Fit aborted by user'):
+                residuals_for_model(np.array([1111]))
+            mock_fit_function.assert_not_called()
+        else:
+            residuals_for_model(np.array([1111]))
+            mock_fit_function.assert_called_once()
 
     def test_make_model_callback(self, minimizer: DFO) -> None:
         mock_fit_function = MagicMock(return_value=np.array([11, 22]))
