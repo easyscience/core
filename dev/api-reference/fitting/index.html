@@ -6521,7 +6521,10 @@ engine to use parameters declared in an
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Weights for supplied measured points. By default, None.</p>
+                <p>Weights for supplied measured points, 1/sigma with sigma the
+standard deviation of each point. They are taken as
+absolute, so the parameter uncertainties are not rescaled by
+the reduced chi-square. By default, None.</p>
 <!-- prettier-ignore-start -->
 
 <!-- prettier-ignore-end -->
@@ -6637,7 +6640,11 @@ default, None.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Additional engine keyword arguments. By default, None.</p>
+                <p>Additional keyword arguments passed to lmfit's
+<code>Model.fit</code>. <code>{'scale_covar': True}</code> restores lmfit's
+own default, which rescales the uncertainties by the square
+root of the reduced chi-square, for weights that are
+relative rather than 1/sigma. By default, None.</p>
 <!-- prettier-ignore-start -->
 
 <!-- prettier-ignore-end -->
