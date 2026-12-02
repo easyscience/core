@@ -182,9 +182,9 @@ class LMFit(MinimizerBase):  # noqa: S101
     ) -> Callable | None:
 
         def iter_cb(params, iteration: int, residuals: np.ndarray, *args, **kwargs) -> bool:
-            # Raised rather than signalled by a True return: lmfit reports its own
-            # abort differently per method (a result for leastsq, an exception for
-            # scalar methods), while any other exception always propagates.
+            # Raise instead of returning True: lmfit handles its own abort differently
+            # per method (leastsq returns a partial result, scalar methods raise), but
+            # it never catches other exceptions, so a FitError stops every method alike.
             if abort_test is not None and abort_test():
                 raise FitError('Fit aborted by user')
             if iteration >= 0:

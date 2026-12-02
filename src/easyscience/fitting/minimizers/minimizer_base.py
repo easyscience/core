@@ -78,9 +78,8 @@ class MinimizerBase(EngineBase):
             every backend; use ``abort_test`` to stop a running fit. By
             default, None.
         abort_test : Callable[[], bool] | None, default=None
-            Optional side-effect-free callback that returns ``True`` to
-            stop a running fit. How a stopped fit is reported depends on
-            the backend; see its ``fit``. By default, None.
+            Optional callback that returns ``True`` to stop a running fit.
+            By default, None.
         **kwargs :
             Additional arguments for the fitting function.
 

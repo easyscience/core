@@ -174,7 +174,7 @@ class DFO(MinimizerBase):
         abort_test : Callable[[], bool] | None, default=None
             Optional callback polled before each objective evaluation;
             when it returns ``True`` the objective raises ``FitError``,
-            which DFO-LS lets propagate out of ``dfols.solve``.
+            which DFO-LS lets propagate from ``dfols.solve``.
 
         Returns
         -------

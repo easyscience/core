@@ -137,14 +137,12 @@ class DreamSampler(EngineBase):
             ``bumps.fitters.fit``.
         progress_callback : Callable[[dict], None] | None, default=None
             Optional callback for progress updates during sampling.  The
-            payload dict includes ``iteration`` (DREAM generation
-            number), ``total_steps`` (the generation number the run will
+            dict includes ``iteration`` (DREAM generation number),
+            ``total_steps`` (the generation number the run will
             end at, from ``DreamFit.max_steps``) and ``sampling: True``.
             On a fresh run the last ``iteration`` equals
             ``total_steps``. On resume both continue the saved chain's
-            count (burn-in excluded), and the run can end one
-            generation short of ``total_steps``. Any return value is
-            ignored.
+            count (burn-in excluded). Any return value is ignored.
         abort_test : Callable[[], bool] | None, default=None
             Optional callback that returns ``True`` to signal that
             sampling should be aborted. Called periodically during the
@@ -199,7 +197,6 @@ class DreamSampler(EngineBase):
         if progress_callback is not None:
             if not callable(progress_callback):
                 raise ValueError('progress_callback must be callable')
-            # The generation count DREAM will run, from the same options the driver gets.
             total_steps = DreamFit.max_steps(problem, dream_kwargs)
             monitors.append(
                 BumpsProgressMonitor(
