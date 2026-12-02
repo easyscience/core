@@ -101,7 +101,10 @@ class LMFit(MinimizerBase):  # noqa: S101
         y : np.ndarray
             Measured points.
         weights : np.ndarray, default=None
-            Weights for supplied measured points. By default, None.
+            Weights for supplied measured points, 1/sigma with sigma the
+            standard deviation of each point. They are taken as
+            absolute, so the parameter uncertainties are not rescaled by
+            the reduced chi-square. By default, None.
         method : str | None, default=None
             Minimizer method. By default, None.
         tolerance : float | None, default=None
@@ -115,7 +118,11 @@ class LMFit(MinimizerBase):  # noqa: S101
             Additional keyword arguments passed to LMFit's minimizer. By
             default, None.
         engine_kwargs : dict | None, default=None
-            Additional engine keyword arguments. By default, None.
+            Additional keyword arguments passed to lmfit's
+            ``Model.fit``. ``{'scale_covar': True}`` restores lmfit's
+            own default, which rescales the uncertainties by the square
+            root of the reduced chi-square, for weights that are
+            relative rather than 1/sigma. By default, None.
         **kwargs :
             Additional arguments for the fitting function.
 
@@ -135,8 +142,9 @@ class LMFit(MinimizerBase):  # noqa: S101
 
         self.validate_arrays(x, y, weights)
 
-        if engine_kwargs is None:
-            engine_kwargs = {}
+        # The weights are absolute (1/sigma), so the covariance is not rescaled by the reduced
+        # chi-square, which lmfit does by default. This matches the Bumps minimizer.
+        engine_kwargs = {'scale_covar': False, **(engine_kwargs or {})}
 
         method_kwargs = self._get_method_kwargs(method)
         fit_kws_dict = self._get_fit_kws(method, tolerance, minimizer_kwargs)

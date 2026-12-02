@@ -401,10 +401,7 @@ def test_dependent_parameter(fit_engine):
         f.switch_minimizer(fit_engine)
 
     result = f.fit(x, y, weights=weights)
-    # With `offset` dependent on `phase` only one parameter varies against
-    # noiseless data, so lmfit's covariance is exactly [[0.]] and it reports
-    # `errorbars=False` -> no uncertainties.
-    check_fit_results(result, sp_sin, ref_sin, x, expect_error=fit_engine is not Minimizers.LMFit)
+    check_fit_results(result, sp_sin, ref_sin, x)
 
 
 @pytest.mark.fast
@@ -658,11 +655,12 @@ def test_weight_convention_matches_analytic_wls(fit_engine):
     assert model.slope.value == pytest.approx(beta[0], abs=tolerance)
     assert model.intercept.value == pytest.approx(beta[1], abs=tolerance)
 
-    if fit_engine in (None, Minimizers.LMFit):
-        # lmfit scales the covariance by reduced chi-square (scale_covar=True)
+    if fit_engine in (None, Minimizers.LMFit, Minimizers.Bumps):
+        # The weights are absolute (1/sigma), so the errors are the square roots of the
+        # diagonal of (X^T W X)^-1, not rescaled by the reduced chi-square.
         residual = y - design @ beta
-        chi2 = float(np.sum((residual / sigma) ** 2))
-        reduced_chi2 = chi2 / (x.size - 2)
-        expected_errors = np.sqrt(np.diag(covariance) * reduced_chi2)
+        reduced_chi2 = float(np.sum((residual / sigma) ** 2)) / (x.size - 2)
+        assert abs(np.sqrt(reduced_chi2) - 1) > 0.1, 'test data cannot detect a rescaling'
+        expected_errors = np.sqrt(np.diag(covariance))
         assert model.slope.error == pytest.approx(expected_errors[0], rel=0.05)
         assert model.intercept.error == pytest.approx(expected_errors[1], rel=0.05)

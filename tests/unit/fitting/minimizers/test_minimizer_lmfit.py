@@ -127,7 +127,14 @@ class TestLMFit:
         # Expect
         assert result == 'gen_fit_results'
         mock_model.fit.assert_called_once_with(
-            2.0, x=1.0, weights=1, max_nfev=None, iter_cb=ANY, fit_kws={}, method='leastsq'
+            2.0,
+            x=1.0,
+            weights=1,
+            max_nfev=None,
+            iter_cb=ANY,
+            fit_kws={},
+            method='leastsq',
+            scale_covar=False,
         )
         assert callable(mock_model.fit.call_args.kwargs['iter_cb'])
         minimizer._make_model.assert_called_once_with()
@@ -156,6 +163,7 @@ class TestLMFit:
             iter_cb=ANY,
             fit_kws={},
             method='method_passed',
+            scale_covar=False,
         )
         assert callable(mock_model.fit.call_args.kwargs['iter_cb'])
         minimizer.supported_methods.assert_called_once_with()
@@ -186,9 +194,24 @@ class TestLMFit:
             iter_cb=ANY,
             fit_kws={'minimizer_key': 'minimizer_val'},
             method='leastsq',
+            scale_covar=False,
             engine_key='engine_val',
         )
         assert callable(mock_model.fit.call_args.kwargs['iter_cb'])
+
+    def test_fit_engine_kwargs_can_restore_scale_covar(self, minimizer: LMFit) -> None:
+        # When
+        mock_model = MagicMock()
+        mock_model.fit = MagicMock(return_value='fit')
+        minimizer._make_model = MagicMock(return_value=mock_model)
+        minimizer._set_parameter_fit_result = MagicMock()
+        minimizer._gen_fit_results = MagicMock(return_value='gen_fit_results')
+
+        # Then
+        minimizer.fit(x=1.0, y=2.0, weights=1, engine_kwargs={'scale_covar': True})
+
+        # Expect
+        assert mock_model.fit.call_args.kwargs['scale_covar'] is True
 
     @pytest.mark.parametrize(
         'minimizer_method, passed_method, expected',
