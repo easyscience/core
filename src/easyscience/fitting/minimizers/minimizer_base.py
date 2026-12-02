@@ -53,6 +53,7 @@ class MinimizerBase(EngineBase):
         tolerance: float | None = None,
         max_evaluations: int | None = None,
         progress_callback: Callable[[dict], None] | None = None,
+        abort_test: Callable[[], bool] | None = None,
         **kwargs,
     ) -> FitResults:
         """
@@ -76,6 +77,9 @@ class MinimizerBase(EngineBase):
             Optional progress callback. Its return value is ignored by
             every backend; use ``abort_test`` to stop a running fit. By
             default, None.
+        abort_test : Callable[[], bool] | None, default=None
+            Optional callback that returns ``True`` to stop a running fit.
+            By default, None.
         **kwargs :
             Additional arguments for the fitting function.
 

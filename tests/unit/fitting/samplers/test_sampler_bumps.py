@@ -203,6 +203,35 @@ class TestDreamSamplerRun:
         assert len(call_kwargs['monitors']) == 1
         assert isinstance(call_kwargs['monitors'][0], BumpsProgressMonitor)
 
+    def test_run_total_steps_from_effective_dream_options(
+        self, engine: DreamSampler, monkeypatch
+    ) -> None:
+        """total_steps comes from BUMPS, given the options after sampler_kwargs are merged."""
+        import bumps.fitters
+
+        problem = MagicMock()
+        self._set_problem(monkeypatch, problem)
+        bumps.fitters.DreamFit.max_steps.return_value = 2171
+        mock_FitDriver, _ = self._setup_driver_mock(monkeypatch)
+
+        engine.run(
+            x=np.array([1.0]),
+            y=np.array([0.1]),
+            weights=np.array([1.0]),
+            samples=10000,
+            burn=2000,
+            thin=1,
+            population=10,
+            sampler_kwargs={'steps': 7},
+            progress_callback=MagicMock(),
+        )
+
+        bumps.fitters.DreamFit.max_steps.assert_called_once_with(
+            problem, {'samples': 10000, 'burn': 2000, 'thin': 1, 'pop': 10, 'steps': 7}
+        )
+        monitor = mock_FitDriver.call_args.kwargs['monitors'][0]
+        assert monitor._payload_builder.keywords == {'total_steps': 2171}
+
     def test_run_aborted_by_user_raises_fit_error(self, engine: DreamSampler, monkeypatch) -> None:
         """Verify that sampling abortion raises FitError."""
         self._setup_driver_mock(monkeypatch, fitter_state_value=TestDreamSamplerRun.ABORT)

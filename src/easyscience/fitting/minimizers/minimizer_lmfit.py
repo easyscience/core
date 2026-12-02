@@ -87,6 +87,7 @@ class LMFit(MinimizerBase):  # noqa: S101
         tolerance: float | None = None,
         max_evaluations: int | None = None,
         progress_callback: Callable[[dict], None] | None = None,
+        abort_test: Callable[[], bool] | None = None,
         minimizer_kwargs: dict | None = None,
         engine_kwargs: dict | None = None,
         **kwargs,
@@ -111,6 +112,12 @@ class LMFit(MinimizerBase):  # noqa: S101
         progress_callback : Callable[[dict], None] | None, default=None
             Optional callback receiving normalized progress payloads.
             Its return value is ignored.
+        abort_test : Callable[[], bool] | None, default=None
+            Optional callback that returns ``True`` to stop the fit. It
+            is polled after every function evaluation, for every method.
+            A stopped fit raises ``FitError('Fit aborted by user')`` with
+            the parameters restored to their pre-fit values. By default,
+            None.
         minimizer_kwargs : dict | None, default=None
             Additional keyword arguments passed to LMFit's minimizer. By
             default, None.
@@ -129,7 +136,8 @@ class LMFit(MinimizerBase):  # noqa: S101
         Raises
         ------
         FitError
-            If the LMFit optimization fails.
+            If the LMFit optimization fails or is stopped by
+            ``abort_test``.
         """
         x, y, weights = np.asarray(x), np.asarray(y), np.asarray(weights)
 
@@ -145,7 +153,7 @@ class LMFit(MinimizerBase):  # noqa: S101
             model = self._make_model()
 
             self._last_iteration = None
-            iter_cb = self._create_iter_callback(progress_callback)
+            iter_cb = self._create_iter_callback(progress_callback, abort_test)
             model_results = model.fit(
                 y,
                 x=x,
@@ -159,6 +167,9 @@ class LMFit(MinimizerBase):  # noqa: S101
             )
             self._set_parameter_fit_result(model_results)
             results = self._gen_fit_results(model_results, iterations=self._last_iteration)
+        except FitError:
+            self._restore_parameter_values()
+            raise
         except Exception as e:
             self._restore_parameter_values()
             raise FitError(e)
@@ -167,15 +178,19 @@ class LMFit(MinimizerBase):  # noqa: S101
     def _create_iter_callback(
         self,
         progress_callback: Callable[[dict], None] | None,
+        abort_test: Callable[[], bool] | None = None,
     ) -> Callable | None:
 
         def iter_cb(params, iteration: int, residuals: np.ndarray, *args, **kwargs) -> bool:
+            # Raise instead of returning True: lmfit handles its own abort differently
+            # per method (leastsq returns a partial result, scalar methods raise), but
+            # it never catches other exceptions, so a FitError stops every method alike.
+            if abort_test is not None and abort_test():
+                raise FitError('Fit aborted by user')
             if iteration >= 0:
                 self._last_iteration = int(iteration)
-            if progress_callback is None:
-                return False
-            payload = self._build_progress_payload(params, iteration, residuals)
-            progress_callback(payload)
+            if progress_callback is not None:
+                progress_callback(self._build_progress_payload(params, iteration, residuals))
             return False
 
         return iter_cb

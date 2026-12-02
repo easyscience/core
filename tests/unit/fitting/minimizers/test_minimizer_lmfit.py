@@ -300,6 +300,35 @@ class TestLMFit:
         progress_callback.assert_called_once()
         assert result is False
 
+    def test_create_iter_callback_abort_test_false_continues(self, minimizer: LMFit) -> None:
+        iter_cb = minimizer._create_iter_callback(None, abort_test=lambda: False)
+
+        assert iter_cb(MagicMock(), 5, np.array([1.0])) is False
+
+    def test_create_iter_callback_abort_test_true_raises(self, minimizer: LMFit) -> None:
+        progress_callback = MagicMock()
+        iter_cb = minimizer._create_iter_callback(progress_callback, abort_test=lambda: True)
+
+        with pytest.raises(FitError, match='Fit aborted by user'):
+            iter_cb(MagicMock(), 5, np.array([1.0]))
+        progress_callback.assert_not_called()
+
+    def test_fit_abort_restores_parameters_without_rewrapping(self, minimizer: LMFit) -> None:
+        mock_model = MagicMock()
+        mock_model.fit = MagicMock(
+            side_effect=lambda *args, **kwargs: kwargs['iter_cb'](MagicMock(), 1, np.array([1.0]))
+        )
+        minimizer._make_model = MagicMock(return_value=mock_model)
+        minimizer._restore_parameter_values = MagicMock()
+
+        with pytest.raises(FitError) as error:
+            minimizer.fit(x=1.0, y=2.0, weights=1, abort_test=lambda: True)
+
+        assert (
+            error.value.e == 'Fit aborted by user'
+        )  # raised as is, not wrapped in a second FitError
+        minimizer._restore_parameter_values.assert_called_once_with()
+
     def test_build_progress_payload(self, minimizer: LMFit) -> None:
         # When
         parameter_a = MagicMock(Parameter)

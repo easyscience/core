@@ -229,25 +229,56 @@ and reads the current values from the model.
 
 ## Stopping a Fit
 
-EasyScience has no single cancel switch that works the same way on every
-minimizer. The options and how each minimizer responds:
+Every minimizer accepts an `abort_test` argument, which is the
+recommended cancel switch. The options and how each minimizer responds:
 
-| How                               | LMFit                     | Bumps                                            | DFO                                 |
-| --------------------------------- | ------------------------- | ------------------------------------------------ | ----------------------------------- |
-| Raise from `progress_callback`    | stops, raises `FitError`  | stops, raises `FitError`                         | stops, raises `FitError`            |
-| Raise from the fit function       | stops, raises `FitError`  | stops only after logging every failed evaluation | stops, raises `FitError`            |
-| `abort_test=` passed to `fit()`   | ignored with a warning    | stops, returns `success=False`                   | raises `FitError` (unknown keyword) |
-| `fitter.max_evaluations` property | stops after N evaluations | stops after N optimizer steps                    | stops after N evaluations           |
+| How                               | LMFit                     | Bumps                                            | DFO                       |
+| --------------------------------- | ------------------------- | ------------------------------------------------ | ------------------------- |
+| `abort_test=` passed to `fit()`   | stops, raises `FitError`  | stops, returns `success=False`                   | stops, raises `FitError`  |
+| Raise from `progress_callback`    | stops, raises `FitError`  | stops, raises `FitError`                         | stops, raises `FitError`  |
+| Raise from the fit function       | stops, raises `FitError`  | stops only after logging every failed evaluation | stops, raises `FitError`  |
+| `fitter.max_evaluations` property | stops after N evaluations | stops after N optimizer steps                    | stops after N evaluations |
+
+### `abort_test`
+
+`abort_test` is a function without arguments that returns `True` when
+the fit should stop. It is polled during the fit, so it must be cheap
+and have no side effects; a "Stop" button only needs to set a flag:
+
+```python
+from easyscience.fitting.minimizers import FitError
+
+stop_requested = False  # set to True from the user interface
+
+try:
+    result = fitter.fit(x=x, y=y, weights=np.ones_like(x), abort_test=lambda: stop_requested)
+except FitError:
+    # LMFit or DFO was stopped; the model is back at its pre-fit values.
+    ...
+else:
+    if not result.success:
+        print(result.message)  # Bumps: 'Fit aborted before convergence'
+```
+
+LMFit polls it after every function evaluation, whatever the method, and
+DFO before every evaluation, so both stop at once. They raise
+`FitError('Fit aborted by user')` and put the parameters back to the
+values they had before the fit.
+
+Bumps polls it during the optimizer loop and once more after it
+finishes, so it stops at the end of the current step. Unlike the other
+minimizers, an aborted Bumps fit returns normally, with `success=False`,
+and keeps the best values found so far in the model.
+
+The DREAM sampler (`Sampler.sample()`, `Sampler.extend()`) takes the
+same argument and raises `FitError('Sampling aborted by user')`.
 
 ### Raising from the progress callback
 
-This is the one approach that works on all three minimizers. Each
-minimizer catches the exception, puts the fitted parameters back to the
-values they had before the fit, and raises `FitError` with your
-exception as its argument.
-
-A user interface can set a flag from its "Stop" button and let the
-callback check it:
+This also works on all three minimizers. Each minimizer catches the
+exception, puts the fitted parameters back to the values they had before
+the fit, and raises `FitError` with your exception as its argument, so
+Bumps behaves like the other two:
 
 ```python
 from easyscience.fitting.minimizers import FitError
@@ -282,29 +313,6 @@ Avoid using the fit function as a stop signal. LMFit and DFO stop as
 they would for an exception from the callback, but Bumps catches the
 error on every evaluation, logs a traceback, and carries on for many
 failing evaluations before it gives up.
-
-### `abort_test` with Bumps
-
-Bumps, and the DREAM sampler, accept an `abort_test` argument: a
-function without arguments that returns `True` when the fit should stop.
-It is polled during the optimizer loop and once more after it finishes,
-so it must have no side effects:
-
-```python
-from easyscience import Minimizers
-
-fitter.switch_minimizer(Minimizers.Bumps)
-result = fitter.fit(
-    x=x, y=y, weights=np.ones_like(x), abort_test=lambda: stop_requested
-)
-if not result.success:
-    print(result.message)  # 'Fit aborted before convergence'
-```
-
-Unlike raising an exception, an aborted Bumps fit returns normally and
-keeps the best values found so far in the model. Do not pass
-`abort_test` to the other minimizers: LMFit ignores it and runs the fit
-to the end, and DFO rejects it with a `FitError`.
 
 ### Limiting the number of evaluations
 

@@ -251,6 +251,74 @@ def test_max_evaluations_populates_fit_result_fields(fit_engine):
 
 
 @pytest.mark.fast
+@pytest.mark.parametrize(
+    'fit_engine, fit_method',
+    [
+        (Minimizers.LMFit, None),
+        (Minimizers.LMFit, 'least_squares'),
+        (Minimizers.LMFit, 'powell'),
+        (Minimizers.DFO, None),
+    ],
+    ids=['lmfit-leastsq', 'lmfit-least_squares', 'lmfit-powell', 'dfo'],
+)
+def test_abort_test_stops_fit_and_restores_parameters(fit_engine, fit_method) -> None:
+    """abort_test stops lmfit (every method) and DFO at the first True and restores the start values."""
+    ref_sin = AbsSin(0.2, np.pi)
+    sp_sin = AbsSin(0.354, 3.05)
+
+    x = np.linspace(0, 5, 200)
+    weights = np.ones_like(x)
+    y = ref_sin(x)
+
+    sp_sin.offset.fixed = False
+    sp_sin.phase.fixed = False
+
+    f = Fitter(sp_sin, sp_sin)
+    f.switch_minimizer(fit_engine)
+    method_kwargs = {'method': fit_method} if fit_method is not None else {}
+    polls = []
+
+    def abort_test() -> bool:
+        polls.append(None)
+        return len(polls) > 3
+
+    with pytest.raises(FitError, match='Fit aborted by user'):
+        f.fit(x=x, y=y, weights=weights, abort_test=abort_test, **method_kwargs)
+
+    assert len(polls) == 4
+    assert sp_sin.phase.value == 3.05
+    assert sp_sin.offset.value == 0.354
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize('fit_engine', [Minimizers.LMFit, Minimizers.DFO, Minimizers.Bumps])
+def test_fit_after_abort_uses_new_x(fit_engine) -> None:
+    """A fit that raises must not leave its x-injecting wrapper behind for the next fit."""
+    ref_sin = AbsSin(0.2, np.pi)
+    sp_sin = AbsSin(0.354, 3.05)
+    sp_sin.offset.fixed = False
+    sp_sin.phase.fixed = False
+
+    f = Fitter(sp_sin, sp_sin)
+    f.switch_minimizer(fit_engine)
+    original_fit_function = f.fit_function
+
+    x_old = np.linspace(0, 5, 200)
+    try:
+        f.fit(x=x_old, y=ref_sin(x_old), weights=np.ones_like(x_old), abort_test=lambda: True)
+    except FitError:
+        pass
+    assert f.fit_function is original_fit_function
+
+    # Same length, different range: a stale wrapper would silently evaluate on x_old.
+    x_new = np.linspace(5, 10, 200)
+    result = f.fit(x=x_new, y=ref_sin(x_new), weights=np.ones_like(x_new))
+
+    assert result.success
+    assert np.allclose(result.y_calc, ref_sin(x_new), atol=1e-3)
+
+
+@pytest.mark.fast
 def test_bumps_max_evaluations_counts_objective_calls() -> None:
     """Bumps reports actual objective calls, which can exceed the step budget."""
     ref_sin = AbsSin(0.2, np.pi)

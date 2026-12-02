@@ -286,6 +286,42 @@ class TestSampler:
         assert sampler.results is extended
 
     @pytest.mark.filterwarnings('ignore::UserWarning')
+    @pytest.mark.parametrize(
+        'samples, burn, population',
+        [(50, 10, None), (100, 20, 5), (1000, 7, 10)],
+        ids=['default-pop', 'small-pop', 'block-rounding'],
+    )
+    def test_progress_total_steps_is_the_last_generation(self, samples, burn, population):
+        """The reported total_steps is the generation a fresh run actually ends at."""
+        sp, x, y, weights = _model_and_data()
+        sampler = Sampler(sp, sp, x, y, weights)
+        payloads = []
+
+        sampler.sample(
+            samples=samples,
+            burn=burn,
+            thin=1,
+            population=population,
+            progress_callback=payloads.append,
+        )
+
+        assert payloads[-1]['iteration'] == payloads[-1]['total_steps']
+        assert {p['total_steps'] for p in payloads} == {payloads[-1]['total_steps']}
+
+    @pytest.mark.filterwarnings('ignore::UserWarning')
+    def test_progress_total_steps_on_extend(self):
+        """On resume the generation count continues the chain and ends within one of total_steps."""
+        sp, x, y, weights = _model_and_data()
+        sampler = Sampler(sp, sp, x, y, weights)
+        sampler.sample(samples=1000, burn=20, thin=1)
+        payloads = []
+
+        sampler.extend(additional_samples=200, thin=1, progress_callback=payloads.append)
+
+        assert payloads[0]['iteration'] > 1
+        assert 0 <= payloads[-1]['total_steps'] - payloads[-1]['iteration'] <= 1
+
+    @pytest.mark.filterwarnings('ignore::UserWarning')
     def test_extend_with_thinning_keeps_existing_draws(self):
         """extend() must not drop stored draws when thin > 1.
 
