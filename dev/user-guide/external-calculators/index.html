@@ -698,6 +698,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#abort_test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        abort_test
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#raising-from-the-progress-callback" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -713,17 +724,6 @@
     <span class="md-ellipsis">
       
         Raising from the fit function
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#abort_test-with-bumps" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        abort_test with Bumps
       
     </span>
   </a>
@@ -1379,6 +1379,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#abort_test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        abort_test
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#raising-from-the-progress-callback" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1394,17 +1405,6 @@
     <span class="md-ellipsis">
       
         Raising from the fit function
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#abort_test-with-bumps" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        abort_test with Bumps
       
     </span>
   </a>
@@ -1689,8 +1689,8 @@ point.</p>
 it in the fit function your calculator returns: it is called each time
 and reads the current values from the model.</p>
 <h2 id="stopping-a-fit">Stopping a Fit</h2>
-<p>EasyScience has no single cancel switch that works the same way on every
-minimizer. The options and how each minimizer responds:</p>
+<p>Every minimizer accepts an <code>abort_test</code> argument, which is the
+recommended cancel switch. The options and how each minimizer responds:</p>
 <table>
 <thead>
 <tr>
@@ -1701,6 +1701,12 @@ minimizer. The options and how each minimizer responds:</p>
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>abort_test=</code> passed to <code>fit()</code></td>
+<td>stops, raises <code>FitError</code></td>
+<td>stops, returns <code>success=False</code></td>
+<td>stops, raises <code>FitError</code></td>
+</tr>
 <tr>
 <td>Raise from <code>progress_callback</code></td>
 <td>stops, raises <code>FitError</code></td>
@@ -1714,12 +1720,6 @@ minimizer. The options and how each minimizer responds:</p>
 <td>stops, raises <code>FitError</code></td>
 </tr>
 <tr>
-<td><code>abort_test=</code> passed to <code>fit()</code></td>
-<td>ignored with a warning</td>
-<td>stops, returns <code>success=False</code></td>
-<td>raises <code>FitError</code> (unknown keyword)</td>
-</tr>
-<tr>
 <td><code>fitter.max_evaluations</code> property</td>
 <td>stops after N evaluations</td>
 <td>stops after N optimizer steps</td>
@@ -1727,13 +1727,38 @@ minimizer. The options and how each minimizer responds:</p>
 </tr>
 </tbody>
 </table>
+<h3 id="abort_test"><code>abort_test</code></h3>
+<p><code>abort_test</code> is a function without arguments that returns <code>True</code> when
+the fit should stop. It is polled during the fit, so it must be cheap
+and have no side effects; a "Stop" button only needs to set a flag:</p>
+<div class="language-python highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">easyscience.fitting.minimizers</span><span class="w"> </span><span class="kn">import</span> <span class="n">FitError</span>
+
+<span class="n">stop_requested</span> <span class="o">=</span> <span class="kc">False</span>  <span class="c1"># set to True from the user interface</span>
+
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">result</span> <span class="o">=</span> <span class="n">fitter</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">x</span><span class="o">=</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="o">=</span><span class="n">y</span><span class="p">,</span> <span class="n">weights</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">ones_like</span><span class="p">(</span><span class="n">x</span><span class="p">),</span> <span class="n">abort_test</span><span class="o">=</span><span class="k">lambda</span><span class="p">:</span> <span class="n">stop_requested</span><span class="p">)</span>
+<span class="k">except</span> <span class="n">FitError</span><span class="p">:</span>
+    <span class="c1"># LMFit or DFO was stopped; the model is back at its pre-fit values.</span>
+    <span class="o">...</span>
+<span class="k">else</span><span class="p">:</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">result</span><span class="o">.</span><span class="n">success</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">message</span><span class="p">)</span>  <span class="c1"># Bumps: 'Fit aborted before convergence'</span>
+</code></pre></div>
+<p>LMFit polls it after every function evaluation, whatever the method, and
+DFO before every evaluation, so both stop at once. They raise
+<code>FitError('Fit aborted by user')</code> and put the parameters back to the
+values they had before the fit.</p>
+<p>Bumps polls it during the optimizer loop and once more after it
+finishes, so it stops at the end of the current step. Unlike the other
+minimizers, an aborted Bumps fit returns normally, with <code>success=False</code>,
+and keeps the best values found so far in the model.</p>
+<p>The DREAM sampler (<code>Sampler.sample()</code>, <code>Sampler.extend()</code>) takes the
+same argument and raises <code>FitError('Sampling aborted by user')</code>.</p>
 <h3 id="raising-from-the-progress-callback">Raising from the progress callback</h3>
-<p>This is the one approach that works on all three minimizers. Each
-minimizer catches the exception, puts the fitted parameters back to the
-values they had before the fit, and raises <code>FitError</code> with your
-exception as its argument.</p>
-<p>A user interface can set a flag from its "Stop" button and let the
-callback check it:</p>
+<p>This also works on all three minimizers. Each minimizer catches the
+exception, puts the fitted parameters back to the values they had before
+the fit, and raises <code>FitError</code> with your exception as its argument, so
+Bumps behaves like the other two:</p>
 <div class="language-python highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">easyscience.fitting.minimizers</span><span class="w"> </span><span class="kn">import</span> <span class="n">FitError</span>
 
 
@@ -1763,24 +1788,6 @@ optimizer step, so the fit stops at the end of the current step.</p>
 they would for an exception from the callback, but Bumps catches the
 error on every evaluation, logs a traceback, and carries on for many
 failing evaluations before it gives up.</p>
-<h3 id="abort_test-with-bumps"><code>abort_test</code> with Bumps</h3>
-<p>Bumps, and the DREAM sampler, accept an <code>abort_test</code> argument: a
-function without arguments that returns <code>True</code> when the fit should stop.
-It is polled during the optimizer loop and once more after it finishes,
-so it must have no side effects:</p>
-<div class="language-python highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">easyscience</span><span class="w"> </span><span class="kn">import</span> <span class="n">Minimizers</span>
-
-<span class="n">fitter</span><span class="o">.</span><span class="n">switch_minimizer</span><span class="p">(</span><span class="n">Minimizers</span><span class="o">.</span><span class="n">Bumps</span><span class="p">)</span>
-<span class="n">result</span> <span class="o">=</span> <span class="n">fitter</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span>
-    <span class="n">x</span><span class="o">=</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="o">=</span><span class="n">y</span><span class="p">,</span> <span class="n">weights</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">ones_like</span><span class="p">(</span><span class="n">x</span><span class="p">),</span> <span class="n">abort_test</span><span class="o">=</span><span class="k">lambda</span><span class="p">:</span> <span class="n">stop_requested</span>
-<span class="p">)</span>
-<span class="k">if</span> <span class="ow">not</span> <span class="n">result</span><span class="o">.</span><span class="n">success</span><span class="p">:</span>
-    <span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">message</span><span class="p">)</span>  <span class="c1"># 'Fit aborted before convergence'</span>
-</code></pre></div>
-<p>Unlike raising an exception, an aborted Bumps fit returns normally and
-keeps the best values found so far in the model. Do not pass
-<code>abort_test</code> to the other minimizers: LMFit ignores it and runs the fit
-to the end, and DFO rejects it with a <code>FitError</code>.</p>
 <h3 id="limiting-the-number-of-evaluations">Limiting the number of evaluations</h3>
 <p>Set the budget on the <code>Fitter</code> before calling <code>fit()</code>. Do not pass
 <code>max_evaluations=</code> (or <code>tolerance=</code>) as a keyword to <code>fit()</code>: the
