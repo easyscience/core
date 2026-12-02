@@ -4065,9 +4065,8 @@ default, None.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Optional side-effect-free callback that returns <code>True</code> to
-stop a running fit. How a stopped fit is reported depends on
-the backend; see its <code>fit</code>. By default, None.</p>
+                <p>Optional callback that returns <code>True</code> to stop a running fit.
+By default, None.</p>
 <!-- prettier-ignore-start -->
 
 <!-- prettier-ignore-end -->
@@ -11478,14 +11477,12 @@ determined by the saved state.</p>
             <td>
               <div class="doc-md-description">
                 <p>Optional callback for progress updates during sampling.  The
-payload dict includes <code>iteration</code> (DREAM generation
-number), <code>total_steps</code> (the generation number the run will
+dict includes <code>iteration</code> (DREAM generation number),
+<code>total_steps</code> (the generation number the run will
 end at, from <code>DreamFit.max_steps</code>) and <code>sampling: True</code>.
 On a fresh run the last <code>iteration</code> equals
 <code>total_steps</code>. On resume both continue the saved chain's
-count (burn-in excluded), and the run can end one
-generation short of <code>total_steps</code>. Any return value is
-ignored.</p>
+count (burn-in excluded). Any return value is ignored.</p>
 <!-- prettier-ignore-start -->
 
 <!-- prettier-ignore-end -->
