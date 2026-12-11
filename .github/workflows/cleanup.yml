@@ -60,10 +60,19 @@ on:
         options:
           - 'false'
           - 'true'
+      runner:
+        description:
+          'Runner: GitHub-hosted (default) or the local self-hosted macOS runner'
+        type: choice
+        options: [github, mac-mini]
+        default: github
 
 jobs:
   del-runs:
-    runs-on: ubuntu-latest
+    # Runner is GitHub-hosted, unless 'mac-mini' is chosen in a manual run
+    runs-on:
+      ${{ inputs.runner == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]')
+      || 'ubuntu-latest' }}
 
     permissions:
       actions: write

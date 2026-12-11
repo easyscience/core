@@ -9,6 +9,13 @@ on:
   pull_request:
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+    inputs:
+      runner:
+        description:
+          'Runner: GitHub-hosted (default) or the local self-hosted macOS runner'
+        type: choice
+        options: [github, mac-mini]
+        default: github
 
 # Need permissions to trigger the dashboard build workflow
 permissions:
@@ -28,7 +35,10 @@ env:
 jobs:
   # Job 1: Run docstring coverage
   docstring-coverage:
-    runs-on: ubuntu-latest
+    # Runner is GitHub-hosted, unless 'mac-mini' is chosen in a manual run
+    runs-on:
+      ${{ inputs.runner == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]')
+      || 'ubuntu-latest' }}
 
     steps:
       - name: Check-out repository
@@ -42,7 +52,10 @@ jobs:
 
   # Job 2: Run unit tests with coverage and upload to Codecov
   unit-tests-coverage:
-    runs-on: ubuntu-latest
+    # Runner is GitHub-hosted, unless 'mac-mini' is chosen in a manual run
+    runs-on:
+      ${{ inputs.runner == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]')
+      || 'ubuntu-latest' }}
 
     steps:
       - name: Check-out repository
@@ -67,4 +80,6 @@ jobs:
   run-reusable-workflows:
     needs: [docstring-coverage, unit-tests-coverage] # depend on the previous jobs
     uses: ./.github/workflows/dashboard.yml
+    with:
+      runner: ${{ inputs.runner || 'github' }}
     secrets: inherit

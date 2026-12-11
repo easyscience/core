@@ -9,6 +9,13 @@ on:
     branches: [master, main]
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+    inputs:
+      runner:
+        description:
+          'Runner: GitHub-hosted (default) or the local self-hosted macOS runner'
+        type: choice
+        options: [github, mac-mini]
+        default: github
 
 jobs:
   draft-release-notes:
@@ -16,7 +23,10 @@ jobs:
       # write permission is required to create a github release
       contents: write
 
-    runs-on: ubuntu-latest
+    # Runner is GitHub-hosted, unless 'mac-mini' is chosen in a manual run
+    runs-on:
+      ${{ inputs.runner == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]')
+      || 'ubuntu-latest' }}
 
     steps:
       - name: Checkout repository

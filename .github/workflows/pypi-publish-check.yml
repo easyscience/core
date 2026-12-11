@@ -14,6 +14,13 @@ on:
   pull_request:
     branches: [master, develop]
   workflow_dispatch:
+    inputs:
+      runner:
+        description:
+          'Runner: GitHub-hosted (default) or the local self-hosted macOS runner'
+        type: choice
+        options: [github, mac-mini]
+        default: github
 
 permissions:
   contents: read
@@ -24,7 +31,10 @@ concurrency:
 
 jobs:
   pypi-publish-check:
-    runs-on: ubuntu-latest
+    # Runner is GitHub-hosted, unless 'mac-mini' is chosen in a manual run
+    runs-on:
+      ${{ inputs.runner == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]')
+      || 'ubuntu-latest' }}
 
     steps:
       - name: Check-out repository
@@ -58,7 +68,7 @@ jobs:
           fi
 
       - name: Simulate release tag
-        run: git tag v9999.0.0
+        run: git tag -f v9999.0.0
 
       - name: Create Python package
         run: pixi run --frozen default-build
@@ -74,4 +84,4 @@ jobs:
           done
 
       - name: Check package metadata
-        run: pipx run twine check --strict dist/*
+        run: pixi exec twine check --strict dist/*

@@ -6,6 +6,13 @@ on:
     - cron: '0 0 * * *'
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+    inputs:
+      runner:
+        description:
+          'Runner: GitHub-hosted (default) or the local self-hosted macOS runner'
+        type: choice
+        options: [github, mac-mini]
+        default: github
 
 # Allow only one concurrent workflow, skipping runs queued between the run
 # in-progress and latest queued. And cancel in-progress runs.
@@ -26,9 +33,14 @@ jobs:
   pypi-package-tests:
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Only the local runner when 'mac-mini' is chosen in a manual run
+        os:
+          ${{ fromJSON(inputs.runner == 'mac-mini' && '["mac-mini"]' ||
+          '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
 
-    runs-on: ${{ matrix.os }}
+    runs-on:
+      ${{ matrix.os == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]') ||
+      matrix.os }}
 
     steps:
       - name: Checkout repository
@@ -77,4 +89,6 @@ jobs:
   run-reusable-workflows:
     needs: pypi-package-tests # depend on previous job
     uses: ./.github/workflows/dashboard.yml
+    with:
+      runner: ${{ inputs.runner || 'github' }}
     secrets: inherit

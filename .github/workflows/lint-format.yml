@@ -21,6 +21,13 @@ on:
   pull_request:
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+    inputs:
+      runner:
+        description:
+          'Runner: GitHub-hosted (default) or the local self-hosted macOS runner'
+        type: choice
+        options: [github, mac-mini]
+        default: github
 
 # Allow only one concurrent workflow, skipping runs queued between the run
 # in-progress and latest queued. And cancel in-progress runs.
@@ -37,7 +44,10 @@ env:
 
 jobs:
   lint-format:
-    runs-on: ubuntu-latest
+    # Runner is GitHub-hosted, unless 'mac-mini' is chosen in a manual run
+    runs-on:
+      ${{ inputs.runner == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]')
+      || 'ubuntu-latest' }}
 
     steps:
       - name: Checkout repository

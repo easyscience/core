@@ -26,6 +26,13 @@ on:
     branches: [master, main, develop]
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+    inputs:
+      runner:
+        description:
+          'Runner: GitHub-hosted (default) or the local self-hosted macOS runner'
+        type: choice
+        options: [github, mac-mini]
+        default: github
 
 # - Non-tagged pushes and pull requests all use `docs-dev` group, so
 #   they cancel each other.
@@ -57,7 +64,10 @@ jobs:
   # Single job that builds and deploys documentation.
   # Uses macOS runner for consistent Plotly chart rendering.
   build-deploy-docs:
-    runs-on: ubuntu-latest # macos-latest
+    # Runner is GitHub-hosted, unless 'mac-mini' is chosen in a manual run
+    runs-on:
+      ${{ inputs.runner == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]')
+      || 'ubuntu-latest' }}
 
     permissions:
       contents: write # Required for pushing to the gh-pages branch

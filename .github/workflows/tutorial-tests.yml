@@ -14,6 +14,13 @@ on:
   workflow_call:
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+    inputs:
+      runner:
+        description:
+          'Runner: GitHub-hosted (default) or the local self-hosted macOS runner'
+        type: choice
+        options: [github, mac-mini]
+        default: github
 
 permissions:
   contents: read
@@ -34,9 +41,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Only the local runner when 'mac-mini' is chosen in a manual run
+        os:
+          ${{ fromJSON(inputs.runner == 'mac-mini' && '["mac-mini"]' ||
+          '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
 
-    runs-on: ${{ matrix.os }}
+    runs-on:
+      ${{ matrix.os == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]') ||
+      matrix.os }}
 
     steps:
       - name: Checkout repository
@@ -57,4 +69,6 @@ jobs:
   run-reusable-workflows:
     needs: tutorial-tests # depend on previous job
     uses: ./.github/workflows/dashboard.yml
+    with:
+      runner: ${{ inputs.runner || 'github' }}
     secrets: inherit

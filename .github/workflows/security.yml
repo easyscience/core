@@ -40,6 +40,16 @@ on:
   schedule:
     - cron: '0 3 * * 1'
 
+  # Allows you to run this workflow manually from the Actions tab
+  workflow_dispatch:
+    inputs:
+      runner:
+        description:
+          'Runner: GitHub-hosted (default) or the local self-hosted macOS runner'
+        type: choice
+        options: [github, mac-mini]
+        default: github
+
 permissions:
   contents: read
   security-events: write
@@ -47,7 +57,10 @@ permissions:
 jobs:
   codeql:
     name: Code scanning
-    runs-on: ubuntu-latest
+    # Runner is GitHub-hosted, unless 'mac-mini' is chosen in a manual run
+    runs-on:
+      ${{ inputs.runner == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]')
+      || 'ubuntu-latest' }}
 
     strategy:
       fail-fast: false
@@ -79,7 +92,10 @@ jobs:
 
   print-link:
     name: Print results link
-    runs-on: ubuntu-latest
+    # Runner is GitHub-hosted, unless 'mac-mini' is chosen in a manual run
+    runs-on:
+      ${{ inputs.runner == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]')
+      || 'ubuntu-latest' }}
 
     needs: codeql
     permissions: {} # no special perms needed just to print links

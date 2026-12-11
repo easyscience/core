@@ -29,6 +29,13 @@ on:
     branches: ['**']
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+    inputs:
+      runner:
+        description:
+          'Runner: GitHub-hosted (default) or the local self-hosted macOS runner'
+        type: choice
+        options: [github, mac-mini]
+        default: github
 
 # Need permissions to trigger the dashboard build workflow
 permissions:
@@ -50,7 +57,10 @@ env:
 jobs:
   # Job 1: Set up environment variables
   env-prepare:
-    runs-on: [self-hosted, macOS, ARM64] # TEMP: local runner 'mac-mini' only
+    # Runner is GitHub-hosted, unless 'mac-mini' is chosen in a manual run
+    runs-on:
+      ${{ inputs.runner == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]')
+      || 'ubuntu-latest' }}
 
     outputs:
       pytest-marks: ${{ steps.set-mark.outputs.pytest_marks }}
@@ -71,7 +81,17 @@ jobs:
   source-test:
     needs: env-prepare # depend on previous job
 
-    runs-on: [self-hosted, macOS, ARM64] # TEMP: local runner 'mac-mini' only
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only the local runner when 'mac-mini' is chosen in a manual run
+        os:
+          ${{ fromJSON(inputs.runner == 'mac-mini' && '["mac-mini"]' ||
+          '["ubuntu-24.04", "macos-15", "windows-2022"]') }}
+
+    runs-on:
+      ${{ matrix.os == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]') ||
+      matrix.os }}
 
     steps:
       - name: Checkout repository
@@ -148,14 +168,24 @@ jobs:
       - name: Upload package (incl. extras) for next job
         uses: ./.github/actions/upload-artifact
         with:
-          name: easyscience_${{ runner.name }}_${{ runner.arch }}
+          name: easyscience_${{ matrix.os }}_${{ runner.arch }}
           path: dist/
 
   # Job 3: Test the package
   package-test:
     needs: source-test # depend on previous job
 
-    runs-on: [self-hosted, macOS, ARM64] # TEMP: local runner 'mac-mini' only
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only the local runner when 'mac-mini' is chosen in a manual run
+        os:
+          ${{ fromJSON(inputs.runner == 'mac-mini' && '["mac-mini"]' ||
+          '["ubuntu-24.04", "macos-15", "windows-2022"]') }}
+
+    runs-on:
+      ${{ matrix.os == 'mac-mini' && fromJSON('["self-hosted", "macOS", "ARM64"]') ||
+      matrix.os }}
 
     steps:
       - name: Checkout repository
@@ -165,7 +195,7 @@ jobs:
         uses: ./.github/actions/download-artifact
         with:
           # name and path should be taken from the upload step of the previous job
-          name: easyscience_${{ runner.name }}_${{ runner.arch }}
+          name: easyscience_${{ matrix.os }}_${{ runner.arch }}
           path: dist/
 
       - name: Set up pixi
@@ -255,9 +285,9 @@ jobs:
           done
 
   # Job 4: Build and publish dashboard (reusable workflow)
-  # TEMP: disabled while testing the local self-hosted runner, as
-  # dashboard.yml runs on a GitHub-hosted ubuntu-latest runner.
-  # run-reusable-workflows:
-  #   needs: package-test # depend on previous job
-  #   uses: ./.github/workflows/dashboard.yml
-  #   secrets: inherit
+  run-reusable-workflows:
+    needs: package-test # depend on previous job
+    uses: ./.github/workflows/dashboard.yml
+    with:
+      runner: ${{ inputs.runner || 'github' }}
+    secrets: inherit
