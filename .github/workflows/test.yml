@@ -205,7 +205,9 @@ jobs:
               exit 1
             fi
 
-            whl_abs_path="$(python -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "${whl_path[0]}")"
+            # Use pixi's Python (just added above), not a system one: self-hosted
+            # runners may not have `python` on PATH
+            whl_abs_path="$(pixi run python -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "${whl_path[0]}")"
 
             echo "Adding easyscience from: $whl_abs_path"
             pixi add --pypi "easyscience[dev] @ ${whl_abs_path}"
