@@ -38,7 +38,9 @@ runs:
         # Install pixi into the per-job temp dir (wiped after every job) instead
         # of the default ~/.pixi/bin/pixi, which persists on self-hosted runners
         # and makes setup-pixi fail with "Destination file path ... already exists".
-        pixi-bin-path: ${{ runner.temp }}/pixi/bin/pixi
+        # A custom path is used as-is, so Windows needs the .exe extension added.
+        pixi-bin-path:
+          ${{ runner.temp }}/pixi/bin/pixi${{ runner.os == 'Windows' && '.exe' || '' }}
         environments: ${{ inputs.environments }}
         activate-environment: ${{ inputs.activate-environment }}
         run-install: ${{ inputs.run-install }}
