@@ -50,7 +50,7 @@ env:
 jobs:
   # Job 1: Set up environment variables
   env-prepare:
-    runs-on: [ubuntu-latest]
+    runs-on: [self-hosted, macOS, ARM64] # TEMP: local runner 'mac-mini' only
 
     outputs:
       pytest-marks: ${{ steps.set-mark.outputs.pytest_marks }}
@@ -71,12 +71,7 @@ jobs:
   source-test:
     needs: env-prepare # depend on previous job
 
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
-
-    runs-on: ${{ matrix.os }}
+    runs-on: [self-hosted, macOS, ARM64] # TEMP: local runner 'mac-mini' only
 
     steps:
       - name: Checkout repository
@@ -153,19 +148,14 @@ jobs:
       - name: Upload package (incl. extras) for next job
         uses: ./.github/actions/upload-artifact
         with:
-          name: easyscience_${{ matrix.os }}_${{ runner.arch }}
+          name: easyscience_${{ runner.name }}_${{ runner.arch }}
           path: dist/
 
   # Job 3: Test the package
   package-test:
     needs: source-test # depend on previous job
 
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
-
-    runs-on: ${{ matrix.os }}
+    runs-on: [self-hosted, macOS, ARM64] # TEMP: local runner 'mac-mini' only
 
     steps:
       - name: Checkout repository
@@ -175,7 +165,7 @@ jobs:
         uses: ./.github/actions/download-artifact
         with:
           # name and path should be taken from the upload step of the previous job
-          name: easyscience_${{ matrix.os }}_${{ runner.arch }}
+          name: easyscience_${{ runner.name }}_${{ runner.arch }}
           path: dist/
 
       - name: Set up pixi
@@ -263,7 +253,9 @@ jobs:
           done
 
   # Job 4: Build and publish dashboard (reusable workflow)
-  run-reusable-workflows:
-    needs: package-test # depend on previous job
-    uses: ./.github/workflows/dashboard.yml
-    secrets: inherit
+  # TEMP: disabled while testing the local self-hosted runner, as
+  # dashboard.yml runs on a GitHub-hosted ubuntu-latest runner.
+  # run-reusable-workflows:
+  #   needs: package-test # depend on previous job
+  #   uses: ./.github/workflows/dashboard.yml
+  #   secrets: inherit
