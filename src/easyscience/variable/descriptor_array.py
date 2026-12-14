@@ -124,9 +124,11 @@ class DescriptorArray(DescriptorBase):
             display_name=display_name,
         )
 
-        # Call convert_unit during initialization to ensure that the unit has no numbers in it, and to ensure unit consistency.
-        if self.unit is not None:
-            self.convert_unit(self._base_unit())
+        # A unit that is only a number, e.g. mm/m, is moved into the value. Any other unit is kept as it is.
+        # Scipp only lists powers and flags if the unit has any, so only these keys means only a number.
+        unit = self._array.unit
+        if unit != sc.units.one and unit.to_dict().keys() == {'__version__', 'multiplier'}:
+            self.convert_unit('dimensionless')
 
     @classmethod
     def from_scipp(cls, full_value: Variable, **kwargs: Any) -> DescriptorArray:
@@ -1063,18 +1065,3 @@ class DescriptorArray(DescriptorBase):
     #
     #     other = sc.array(dims=self._array.dims, values=other)
     #     new_full_value = operation(self._array, other)  # Let scipp handle operation for uncertainty propagation
-
-    def _base_unit(self) -> str:
-        """
-        Returns the base unit of the current array.
-
-        For example, if the unit is ``100m``, returns ``m``.
-        """
-        string = str(self._array.unit)
-        for i, letter in enumerate(string):
-            if letter == 'e':
-                if string[i : i + 2] not in ['e+', 'e-']:
-                    return string[i:]
-            elif letter not in ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '+', '-']:
-                return string[i:]
-        return ''

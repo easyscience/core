@@ -203,18 +203,20 @@ class TestDescriptorNumber:
 
     @pytest.mark.parametrize(
         'unit_string, expected',
-        [('1e+9', 'dimensionless'), ('1000', 'dimensionless'), ('10dm^2', 'm^2')],
-        ids=['scientific_notation', 'numbers', 'unit_prefix'],
+        [
+            ('1e+9', 'dimensionless'),
+            ('1000', 'dimensionless'),
+            ('%', 'dimensionless'),
+            ('10m^2', '10m^2'),
+        ],
+        ids=['scientific_notation', 'numbers', 'percent', 'unit_prefix'],
     )
-    def test_base_unit(self, unit_string, expected):
+    def test_unit_is_only_a_number(self, unit_string, expected):
         # When
         descriptor = DescriptorNumber(display_name='name', value=1, unit=unit_string)
 
-        # Then
-        base_unit = descriptor._base_unit()
-
-        # Expect
-        assert base_unit == expected
+        # Then Expect
+        assert descriptor.unit == expected
 
     @pytest.mark.parametrize(
         'test, expected',
@@ -345,10 +347,10 @@ class TestDescriptorNumber:
             ),
             (
                 DescriptorNumber(2, unit='dm', variance=0.01, display_name='test'),
-                DescriptorNumber(0.2, unit='m^2', variance=0.0041, display_name='test * name'),
+                DescriptorNumber(2, unit='dm*m', variance=0.41, display_name='test * name'),
             ),
         ],
-        ids=['regular', 'base_unit_conversion'],
+        ids=['regular', 'different_prefix'],
     )
     def test_multiplication(self, descriptor: DescriptorNumber, test, expected):
         # When Then

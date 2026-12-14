@@ -132,12 +132,11 @@ class DescriptorNumber(DescriptorBase):
             display_name=display_name,
         )
 
-        # Call convert_unit during initialization to ensure that the unit has no numbers in it, and to ensure unit consistency.
-        # Only convert when needed, as conversion is slow.
-        unit_str = str(self._scalar.unit)
-        base_unit = self._base_unit(unit_str)
-        if base_unit != unit_str:
-            self._convert_unit(base_unit)
+        # A unit that is only a number, e.g. mm/m, is moved into the value. Any other unit is kept as it is.
+        # Scipp only lists powers and flags if the unit has any, so only these keys means only a number.
+        unit = self._scalar.unit
+        if unit != sc.units.one and unit.to_dict().keys() == {'__version__', 'multiplier'}:
+            self._convert_unit('dimensionless')
 
     @classmethod
     def from_scipp(cls, full_value: Variable, **kwargs: Any) -> DescriptorNumber:
@@ -595,29 +594,3 @@ class DescriptorNumber(DescriptorBase):
     def __abs__(self) -> DescriptorNumber:
         new_value = abs(self.full_value)
         return DescriptorNumber.from_scipp(full_value=new_value)
-
-    def _base_unit(self, string: str | None = None) -> str:
-        """
-        Extract the base unit from the unit string by removing numeric
-        components and scientific notation.
-
-        Parameters
-        ----------
-        string : str | None, default=None
-            Unit string to strip. If None, the unit of this object is
-            used.
-
-        Returns
-        -------
-        str
-            The base unit extracted from the unit string.
-        """
-        if string is None:
-            string = str(self._scalar.unit)
-        for i, letter in enumerate(string):
-            if letter == 'e':
-                if string[i : i + 2] not in ['e+', 'e-']:
-                    return string[i:]
-            elif letter not in ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '+', '-']:
-                return string[i:]
-        return ''

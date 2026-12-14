@@ -222,20 +222,22 @@ class TestDescriptorArray:
 
     @pytest.mark.parametrize(
         'unit_string, expected',
-        [('1e+9', 'dimensionless'), ('1000', 'dimensionless'), ('10dm^2', 'm^2')],
-        ids=['scientific_notation', 'numbers', 'unit_prefix'],
+        [
+            ('1e+9', 'dimensionless'),
+            ('1000', 'dimensionless'),
+            ('%', 'dimensionless'),
+            ('10m^2', '10m^2'),
+        ],
+        ids=['scientific_notation', 'numbers', 'percent', 'unit_prefix'],
     )
-    def test_base_unit(self, unit_string, expected):
+    def test_unit_is_only_a_number(self, unit_string, expected):
         # When
         descriptor = DescriptorArray(
             display_name='name', value=[[1.0, 2.0], [3.0, 4.0]], unit=unit_string
         )
 
-        # Then
-        base_unit = descriptor._base_unit()
-
-        # Expect
-        assert base_unit == expected
+        # Then Expect
+        assert descriptor.unit == expected
 
     @pytest.mark.parametrize(
         'test, expected, raises_warning',
@@ -1023,16 +1025,16 @@ class TestDescriptorArray:
                     display_name='test',
                 ),
                 DescriptorArray(
-                    [[1 / 2 * 1e4, 2 / 3 * 1e4], [3.0 / 4.0 * 1e4, -4.0 / 5.0 * 1e4]],
-                    unit='1/m',
+                    [[1 / 2, 2 / 3], [3.0 / 4.0, -4.0 / 5.0]],
+                    unit='m/cm^2',
                     variance=[
                         [
-                            (0.1 + 1.0 * 1.0**2 / 2.0**2) / 2.0**2 * 1e8,
-                            (0.2 + 2.0 * 2.0**2 / 3.0**2) / 3.0**2 * 1e8,
+                            (0.1 + 1.0 * 1.0**2 / 2.0**2) / 2.0**2,
+                            (0.2 + 2.0 * 2.0**2 / 3.0**2) / 3.0**2,
                         ],
                         [
-                            (0.3 + 3.0 * 3.0**2 / 4.0**2) / 4.0**2 * 1e8,
-                            (0.4 + 4.0 * 4.0**2 / 5.0**2) / 5.0**2 * 1e8,
+                            (0.3 + 3.0 * 3.0**2 / 4.0**2) / 4.0**2,
+                            (0.4 + 4.0 * 4.0**2 / 5.0**2) / 5.0**2,
                         ],
                     ],
                     display_name='name / test',
@@ -1042,11 +1044,11 @@ class TestDescriptorArray:
             (
                 DescriptorArray([[2, 3], [4, -5]], unit='cm^2', display_name='test'),
                 DescriptorArray(
-                    [[1 / 2 * 1e4, 2 / 3 * 1e4], [3.0 / 4.0 * 1e4, -4.0 / 5.0 * 1e4]],
-                    unit='1/m',
+                    [[1 / 2, 2 / 3], [3.0 / 4.0, -4.0 / 5.0]],
+                    unit='m/cm^2',
                     variance=[
-                        [(0.1) / 2.0**2 * 1e8, (0.2) / 3.0**2 * 1e8],
-                        [(0.3) / 4.0**2 * 1e8, (0.4) / 5.0**2 * 1e8],
+                        [(0.1) / 2.0**2, (0.2) / 3.0**2],
+                        [(0.3) / 4.0**2, (0.4) / 5.0**2],
                     ],
                     display_name='name / test',
                 ),
@@ -1198,13 +1200,13 @@ class TestDescriptorArray:
                     display_name='test',
                 ),
                 DescriptorArray(
-                    [[2e-4, 1.5e-4], [4.0 / 3.0 * 1e-4, -1.25e-4]],
-                    unit='m',
+                    [[2, 1.5], [4.0 / 3.0, -1.25]],
+                    unit='cm^2/m',
                     variance=[
-                        [1.4e-8, 6.125e-9],
+                        [1.4, 0.6125],
                         [
-                            (3.0e-8 + 0.3 * (0.0004) ** 2 / 3**2) / 3**2,
-                            (4.0e-8 + 0.4 * (0.0005) ** 2 / 4**2) / 4**2,
+                            (3.0 + 0.3 * 4**2 / 3**2) / 3**2,
+                            (4.0 + 0.4 * 5**2 / 4**2) / 4**2,
                         ],
                     ],
                     display_name='test / name',
@@ -1214,16 +1216,16 @@ class TestDescriptorArray:
             (
                 DescriptorArray([[2, 3], [4, -5]], unit='cm^2', display_name='test'),
                 DescriptorArray(
-                    [[2e-4, 1.5e-4], [4.0 / 3.0 * 1e-4, -1.25e-4]],
-                    unit='m',
+                    [[2, 1.5], [4.0 / 3.0, -1.25]],
+                    unit='cm^2/m',
                     variance=[
                         [
-                            (0.1 * 2.0**2 / 1.0**2) / 1.0**2 * 1e-8,
-                            (0.2 * 3.0**2 / 2.0**2) / 2.0**2 * 1e-8,
+                            (0.1 * 2.0**2 / 1.0**2) / 1.0**2,
+                            (0.2 * 3.0**2 / 2.0**2) / 2.0**2,
                         ],
                         [
-                            (0.3 * 4.0**2 / 3.0**2) / 3.0**2 * 1e-8,
-                            (0.4 * 5.0**2 / 4.0**2) / 4.0**2 * 1e-8,
+                            (0.3 * 4.0**2 / 3.0**2) / 3.0**2,
+                            (0.4 * 5.0**2 / 4.0**2) / 4.0**2,
                         ],
                     ],
                     display_name='test / name',
