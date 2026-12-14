@@ -1404,14 +1404,14 @@ class TestParameter:
             (
                 Parameter(2, unit='dm', variance=0.01, min=-10, max=20, display_name='test'),
                 Parameter(
-                    0.2, unit='m^2', variance=0.0005, min=-10, max=20, display_name='name * test'
+                    2, unit='dm*m', variance=0.05, min=-100, max=200, display_name='name * test'
                 ),
                 Parameter(
-                    0.2, unit='m^2', variance=0.0005, min=-10, max=20, display_name='test * name'
+                    2, unit='dm*m', variance=0.05, min=-100, max=200, display_name='test * name'
                 ),
             ),
         ],
-        ids=['regular', 'no_bounds', 'base_unit_conversion'],
+        ids=['regular', 'no_bounds', 'different_prefix'],
     )
     def test_multiplication_with_parameter(
         self,
@@ -2118,3 +2118,59 @@ def test_display_name_serialization_preserves_unset_state(label):
     restored = Parameter.from_dict(p.to_dict(skip=['unique_name']))
     assert restored.unique_name != p.unique_name
     assert restored.display_name == (restored.unique_name if label is None else label)
+
+
+class TestUnitsAreKept:
+    """Regression tests for units scipp writes with a numeric factor."""
+
+    @pytest.mark.parametrize('unit', ['1/meV^2', 'meV*angstrom^2', 'mbarn/sr/meV', '10dm^2'])
+    def test_value_and_bounds_are_unchanged(self, unit):
+        # When Then
+        parameter = Parameter(117, unit=unit, min=1, max=200)
+        copy = Parameter.from_dict(parameter.to_dict())
+
+        # Expect
+        for p in (parameter, copy):
+            assert p.full_value.unit == sc.Unit(unit)
+            assert p.value == 117
+            assert p.min == 1
+            assert p.max == 200
+
+    def test_arithmetic(self):
+        # When
+        energy = Parameter(2, unit='meV', min=1, max=4)
+        length = Parameter(3, unit='angstrom', min=1, max=5)
+
+        # Then
+        product = energy * length
+        total = product + Parameter(1, unit='meV*nm')
+        power = energy**-2
+
+        # Expect
+        assert product.full_value.unit == sc.Unit('meV*angstrom')
+        assert (product.value, product.min, product.max) == (6, 1, 20)
+        assert total.full_value.unit == sc.Unit('meV*angstrom')
+        assert total.value == pytest.approx(16)
+        assert power.full_value.unit == sc.Unit('1/meV^2')
+        assert power.value == pytest.approx(0.25)
+
+    @pytest.mark.parametrize(
+        'numerator, denominator, factor',
+        [('m', 'mm', 1000), ('mm', 'm', 1e-3), ('cm', 'm', 0.01), ('m', 'cm', 100)],
+    )
+    def test_ratio_is_dimensionless(self, numerator, denominator, factor):
+        # When Then
+        ratio = Parameter(2, unit=numerator, min=1, max=4) / Parameter(1, unit=denominator)
+
+        # Expect
+        assert ratio.unit == 'dimensionless'
+        assert ratio.value == pytest.approx(2 * factor)
+
+        # Then
+        direct = Parameter(2, unit=f'{numerator}/{denominator}', min=1, max=4)
+
+        # Expect
+        assert direct.unit == 'dimensionless'
+        assert direct.value == pytest.approx(2 * factor)
+        assert direct.min == pytest.approx(factor)
+        assert direct.max == pytest.approx(4 * factor)
